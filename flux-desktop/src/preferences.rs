@@ -11,7 +11,14 @@ pub struct Preferences {
     pub quality: String,
     pub clock_enabled: bool,
     pub clock_monitor: String,
+    /// Maximum frames per second; 0 follows the display refresh rate.
+    pub frame_limit: u32,
+    /// "LowPower" (integrated GPU) or "HighPerformance" (discrete GPU).
+    pub gpu: String,
 }
+
+pub const FRAME_LIMITS: [u32; 3] = [0, 30, 60];
+pub const GPU_PREFERENCES: [&str; 2] = ["LowPower", "HighPerformance"];
 
 impl Default for Preferences {
     fn default() -> Self {
@@ -22,6 +29,8 @@ impl Default for Preferences {
             quality: "Balanced".into(),
             clock_enabled: false,
             clock_monitor: "Primary".into(),
+            frame_limit: 60,
+            gpu: "LowPower".into(),
         }
     }
 }
@@ -34,6 +43,8 @@ impl Preferences {
             || !["Low", "Balanced", "High"].contains(&prefs.quality.as_str())
             || prefs.clock_monitor.is_empty()
             || prefs.clock_monitor.len() > 64
+            || !FRAME_LIMITS.contains(&prefs.frame_limit)
+            || !GPU_PREFERENCES.contains(&prefs.gpu.as_str())
         {
             return Err("Unsupported preference value".into());
         }
@@ -50,6 +61,14 @@ impl Preferences {
                 _ => 128,
             },
             ..Default::default()
+        }
+    }
+
+    pub fn power_preference(&self) -> wgpu::PowerPreference {
+        if self.gpu == "HighPerformance" {
+            wgpu::PowerPreference::HighPerformance
+        } else {
+            wgpu::PowerPreference::LowPower
         }
     }
 }
@@ -146,6 +165,8 @@ mod tests {
         assert_eq!(prefs.speed, 100);
         assert!(!prefs.clock_enabled);
         assert_eq!(prefs.clock_monitor, "Primary");
+        assert_eq!(prefs.frame_limit, 60);
+        assert_eq!(prefs.power_preference(), wgpu::PowerPreference::LowPower);
         assert_eq!(
             prefs.renderer_settings().color_mode,
             ColorMode::Preset(ColorPreset::Poolside)
@@ -164,6 +185,8 @@ mod tests {
             r#"{"quality":"Ultra"}"#,
             r#"{"palette":"Unknown"}"#,
             r#"{"speed":null}"#,
+            r#"{"frameLimit":45}"#,
+            r#"{"gpu":"Fastest"}"#,
         ] {
             assert!(Preferences::parse(value).is_err());
         }
@@ -177,6 +200,8 @@ mod tests {
             quality: "High".into(),
             clock_enabled: true,
             clock_monitor: "Primary".into(),
+            frame_limit: 0,
+            gpu: "HighPerformance".into(),
         };
         let reloaded = Preferences::parse(&serde_json::to_string(&prefs).unwrap()).unwrap();
         assert_eq!(reloaded, prefs);

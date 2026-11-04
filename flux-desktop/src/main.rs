@@ -6,8 +6,11 @@ mod preferences;
 mod screensaver;
 use image::RgbaImage;
 use screensaver::{Mode, MouseExit};
-use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+/// How long to pause a display that is hidden, minimized or has no size.
+const IDLE_RETRY: Duration = Duration::from_millis(100);
 
 use winit::{
     application::ApplicationHandler,
@@ -24,51 +27,37 @@ use winit::platform::macos::WindowAttributesExtMacOS;
 use flux::{display_size::DisplaySize, Flux, Settings};
 
 struct App {
-    runtime: tokio::runtime::Runtime,
-    tx: mpsc::Sender<Msg>,
-    rx: mpsc::Receiver<Msg>,
+    tx: mpsc::Sender<RgbaImage>,
+    rx: mpsc::Receiver<RgbaImage>,
 
     flux: Flux,
     _settings: Arc<Settings>,
-
-    color_image: Arc<Mutex<Option<RgbaImage>>>,
-}
-
-enum Msg {
-    DecodedImage,
 }
 
 impl App {
     fn handle_pending_messages(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        while let Ok(msg) = self.rx.try_recv() {
-            match msg {
-                Msg::DecodedImage => {
-                    if let Some(image) = &*self.color_image.lock().unwrap() {
-                        self.flux.sample_colors_from_image(device, queue, image);
-                    }
-                }
-            }
+        while let Ok(image) = self.rx.try_recv() {
+            self.flux.sample_colors_from_image(device, queue, &image);
         }
     }
 
-    pub fn decode_image(&self, encoded_bytes: Vec<u8>) {
+    /// Decode a dropped image off the render thread (desktop mode only).
+    pub fn decode_image(&self, path: std::path::PathBuf) {
         let tx = self.tx.clone();
-        let color_image = Arc::clone(&self.color_image);
-        self.runtime.spawn(async move {
-            match flux::render::color::Context::decode_color_texture(&encoded_bytes) {
+        std::thread::spawn(move || {
+            let decoded = std::fs::read(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    flux::render::color::Context::decode_color_texture(&bytes)
+                        .map_err(|error| error.to_string())
+                });
+            match decoded {
                 Ok(image) => {
-                    {
-                        let mut boop = color_image.lock().unwrap();
-                        *boop = Some(image);
-                    }
-                    if tx.send(Msg::DecodedImage).await.is_err() {
-                        log::error!("Failed to send decoded image message");
-                    }
+                    let _ = tx.send(image);
                 }
-                Err(err) => log::error!("{}", err),
+                Err(error) => log::error!("Cannot use dropped image {path:?}: {error}"),
             }
         });
-        log::debug!("Spawned image decoding task");
     }
 }
 
@@ -127,13 +116,16 @@ struct FluxApp {
     monitor: Option<MonitorHandle>,
     preferences: preferences::Preferences,
     mouse_exit: MouseExit,
-    runtime: tokio::runtime::Runtime,
     window: Option<Arc<Window>>,
     gpu: Option<GpuState>,
     app: Option<App>,
-    start: std::time::Instant,
-    first_frame: Option<std::time::Instant>,
+    start: Instant,
+    first_frame: Option<Instant>,
     clock: Option<clock_overlay::Clock>,
+    /// Earliest moment this display should draw its next frame.
+    next_frame: Instant,
+    /// Minimum time between frames, or None to follow vsync.
+    frame_interval: Option<Duration>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -230,17 +222,14 @@ impl ApplicationHandler for MultiMonitorApp {
                 monitor,
                 preferences: display_preferences,
                 mouse_exit: MouseExit::default(),
-                runtime: tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(1)
-                    .enable_all()
-                    .build()
-                    .unwrap(),
                 window: None,
                 gpu: None,
                 app: None,
-                start: std::time::Instant::now(),
+                start: Instant::now(),
                 first_frame: None,
                 clock: None,
+                next_frame: Instant::now(),
+                frame_interval: None,
             };
             display.resumed(event_loop);
             self.displays.push(display);
@@ -269,6 +258,10 @@ impl ApplicationHandler for MultiMonitorApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Draw every display that is due, then sleep until the earliest next
+        // frame. Without a frame limit displays are always due and vsync paces them.
+        let now = Instant::now();
+        let mut wake = now + IDLE_RETRY;
         for display in &mut self.displays {
             if let Mode::Preview(handle) = display.mode {
                 let Some(size) = screensaver::preview_size(handle) else {
@@ -285,11 +278,19 @@ impl ApplicationHandler for MultiMonitorApp {
                     continue;
                 }
             }
-            if let Some(window) = &display.window {
-                let id = window.id();
+            let Some(id) = display.window.as_ref().map(|window| window.id()) else {
+                continue;
+            };
+            if display.next_frame <= now {
                 display.window_event(event_loop, id, WindowEvent::RedrawRequested);
             }
+            wake = wake.min(display.next_frame);
         }
+        event_loop.set_control_flow(if wake <= Instant::now() {
+            winit::event_loop::ControlFlow::Poll
+        } else {
+            winit::event_loop::ControlFlow::WaitUntil(wake)
+        });
     }
 }
 impl ApplicationHandler for FluxApp {
@@ -359,15 +360,38 @@ impl ApplicationHandler for FluxApp {
             window.set_cursor_visible(false);
         }
 
-        let wgpu_instance = wgpu::Instance::default();
-        let window_surface = wgpu_instance.create_surface(window.clone()).unwrap();
-        let adapter =
-            pollster::block_on(wgpu_instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: Some(&window_surface),
-                apply_limit_buckets: false,
-            }))
+        self.frame_interval = frame_interval(
+            self.preferences.frame_limit,
+            window
+                .current_monitor()
+                .and_then(|monitor| monitor.refresh_rate_millihertz()),
+        );
+        log::info!("Frame interval: {:?}", self.frame_interval);
+
+        // DX12/Vulkan/Metal first: skipping OpenGL probing speeds up startup.
+        // Fall back to every backend for systems without a modern driver.
+        let power_preference = self.preferences.power_preference();
+        let (window_surface, adapter) = [wgpu::Backends::PRIMARY, wgpu::Backends::all()]
+            .into_iter()
+            .find_map(|backends| {
+                let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+                descriptor.backends = backends;
+                let instance = wgpu::Instance::new(descriptor.with_env());
+                let surface = instance.create_surface(window.clone()).ok()?;
+                let adapter =
+                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference,
+                        force_fallback_adapter: false,
+                        compatible_surface: Some(&surface),
+                        apply_limit_buckets: false,
+                    }))
+                    .ok()?;
+                log::info!(
+                    "Adapter ({backends:?}, {power_preference:?}): {:?}",
+                    adapter.get_info()
+                );
+                Some((surface, adapter))
+            })
             .expect("Failed to find an appropriate adapter");
 
         let limits = wgpu::Limits::default().using_resolution(adapter.limits());
@@ -456,23 +480,13 @@ impl ApplicationHandler for FluxApp {
         )
         .unwrap();
 
-        let (tx, rx) = mpsc::channel(32);
-
-        // Take the runtime out temporarily to create the App
-        let runtime = std::mem::replace(
-            &mut self.runtime,
-            tokio::runtime::Builder::new_current_thread()
-                .build()
-                .unwrap(),
-        );
+        let (tx, rx) = mpsc::channel();
 
         self.app = Some(App {
-            runtime,
             tx,
             rx,
             flux,
             _settings: settings,
-            color_image: Arc::new(Mutex::new(None)),
         });
 
         self.gpu = Some(GpuState {
@@ -494,7 +508,8 @@ impl ApplicationHandler for FluxApp {
             window.inner_size()
         );
         self.window = Some(window);
-        self.start = std::time::Instant::now();
+        self.start = Instant::now();
+        self.next_frame = self.start;
     }
 
     fn window_event(
@@ -555,37 +570,40 @@ impl ApplicationHandler for FluxApp {
                     },
                 ..
             } if self.mode == Mode::Desktop => event_loop.exit(),
-            WindowEvent::DroppedFile(path) => {
-                let bytes = std::fs::read(path).unwrap();
-                app.decode_image(bytes);
-                window.request_redraw();
-            }
+            WindowEvent::DroppedFile(path) => app.decode_image(path),
             WindowEvent::Resized(_) => {
                 gpu.resize_pending = true;
                 gpu.scale_factor = window.scale_factor();
-                window.request_redraw();
+                self.next_frame = Instant::now();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 gpu.resize_pending = true;
                 gpu.scale_factor = scale_factor;
-                window.request_redraw();
+                self.next_frame = Instant::now();
             }
             WindowEvent::RedrawRequested => {
+                let now = Instant::now();
                 gpu.resize_before_draw(window, &mut app.flux);
                 if gpu.size.is_none() {
+                    self.next_frame = now + IDLE_RETRY;
                     return;
                 }
                 let frame = match gpu.window_surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-                    wgpu::CurrentSurfaceTexture::Timeout
-                    | wgpu::CurrentSurfaceTexture::Occluded => {
-                        window.request_redraw();
+                    wgpu::CurrentSurfaceTexture::Timeout => {
+                        self.next_frame = now;
+                        return;
+                    }
+                    // Hidden or minimized: no vsync to wait on, so pause
+                    // instead of spinning the CPU.
+                    wgpu::CurrentSurfaceTexture::Occluded => {
+                        self.next_frame = now + IDLE_RETRY;
                         return;
                     }
                     wgpu::CurrentSurfaceTexture::Outdated => {
                         gpu.window_surface.configure(&gpu.device, &gpu.config);
-                        window.request_redraw();
+                        self.next_frame = now;
                         return;
                     }
                     status => panic!("Failed to acquire next swap chain texture: {status:?}"),
@@ -623,8 +641,13 @@ impl ApplicationHandler for FluxApp {
                 gpu.command_queue.submit(Some(encoder.finish()));
                 window.pre_present_notify();
                 gpu.command_queue.present(frame);
+                self.next_frame = match self.frame_interval {
+                    // Keep a steady cadence; restart it after falling behind.
+                    Some(interval) => (self.next_frame + interval).max(now),
+                    None => now,
+                };
                 if self.first_frame.is_none() {
-                    self.first_frame = Some(std::time::Instant::now());
+                    self.first_frame = Some(Instant::now());
                     log::info!(
                         "First frame presented on {:?}; input exit arms in two seconds",
                         window.id()
@@ -634,14 +657,19 @@ impl ApplicationHandler for FluxApp {
             _ => (),
         }
     }
+}
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let (Some(window), Some(gpu)) = (self.window.as_ref(), self.gpu.as_ref()) {
-            if gpu.size.is_some() || gpu.resize_pending {
-                window.request_redraw();
-            }
-        }
+/// Time between frames for a frame limit, or None when vsync alone suffices.
+fn frame_interval(limit: u32, refresh_millihertz: Option<u32>) -> Option<Duration> {
+    if limit == 0 {
+        return None;
     }
+    // A display at or below the limit is already paced by vsync; an extra
+    // timer would only add judder (5% tolerance for 59.94/60.05 Hz panels).
+    if refresh_millihertz.is_some_and(|mhz| u64::from(mhz) * 100 <= u64::from(limit) * 105_000) {
+        return None;
+    }
+    Some(Duration::from_secs_f64(1.0 / f64::from(limit)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -712,6 +740,25 @@ mod tests {
             alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
             usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
         }
+    }
+
+    #[test]
+    fn frame_limit_only_applies_above_the_display_refresh_rate() {
+        assert_eq!(frame_interval(0, Some(144_000)), None);
+        assert_eq!(frame_interval(60, Some(60_000)), None);
+        assert_eq!(frame_interval(60, Some(59_940)), None);
+        assert_eq!(
+            frame_interval(60, Some(144_000)),
+            Some(Duration::from_secs_f64(1.0 / 60.0))
+        );
+        assert_eq!(
+            frame_interval(30, Some(60_000)),
+            Some(Duration::from_secs_f64(1.0 / 30.0))
+        );
+        assert_eq!(
+            frame_interval(60, None),
+            Some(Duration::from_secs_f64(1.0 / 60.0))
+        );
     }
 
     #[test]

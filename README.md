@@ -145,6 +145,8 @@ Open **Settings** in Windows Screen Saver Settings, or run:
 - **Animatiesnelheid** (Animation speed): 50–200% of the default speed.
 - **Lijndikte** (Line size): 50–200%, independent of display DPI.
 - **Simulatiekwaliteit** (Simulation quality): Laag, Gemiddeld (default), or Hoog. Higher quality uses more GPU resources on each display.
+- **Beelden per seconde** (Frame rate): 30, 60 (default), or the display refresh rate. On 120/144 Hz displays the 60 fps limit saves GPU power without changing the animation speed; displays at or below the limit simply follow vsync.
+- **Videokaart** (GPU): Zuinig (default, prefers the integrated GPU on laptops with two GPUs) or Snelste videokaart.
 - **Klok tonen** (Show clock): Off by default; displays local time in 24-hour format at the top center.
 - **Klok op beeldscherm** (Clock display): Hoofdbeeldscherm or a specific monitor. If that monitor is unavailable, the clock falls back to the primary display. Windowed mode and the Windows preview show the clock when enabled.
 

@@ -5,7 +5,7 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $settingsPath = $env:FLUX_SETTINGS_PATH
 if ([string]::IsNullOrWhiteSpace($settingsPath)) { throw 'The settings path is unavailable.' }
-$defaults = @{ palette = 'Original'; speed = 100; size = 100; quality = 'Balanced'; clockEnabled = $false; clockMonitor = 'Primary' }
+$defaults = @{ palette = 'Original'; speed = 100; size = 100; quality = 'Balanced'; frameLimit = 60; gpu = 'LowPower'; clockEnabled = $false; clockMonitor = 'Primary' }
 $values = $defaults.Clone()
 $warning = ''
 if (Test-Path -LiteralPath $settingsPath) {
@@ -17,7 +17,9 @@ if (Test-Path -LiteralPath $settingsPath) {
         if ($values.palette -notin @('Original','Plasma','Poolside','Freedom','Aurora') -or
             $values.speed -notin @(50,75,100,125,150,200) -or
             $values.size -notin @(50,75,100,125,150,200) -or
-            $values.quality -notin @('Low','Balanced','High')) { throw 'Invalid settings values.' }
+            $values.quality -notin @('Low','Balanced','High') -or
+            $values.frameLimit -notin @(0,30,60) -or
+            $values.gpu -notin @('LowPower','HighPerformance')) { throw 'Invalid settings values.' }
     } catch {
         $values = $defaults.Clone()
         $warning = 'De opgeslagen instellingen konden niet worden gelezen. De standaardwaarden worden getoond; Opslaan vervangt het bestand.'
@@ -31,7 +33,7 @@ $form.MaximizeBox = $false
 $form.MinimizeBox = $false
 $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 $form.AutoScaleMode = 'Dpi'
-$form.ClientSize = New-Object System.Drawing.Size(460, 462)
+$form.ClientSize = New-Object System.Drawing.Size(460, 546)
 $heading = New-Object System.Windows.Forms.Label
 $heading.Text = 'Stel Flux naar wens in'
 $heading.Font = New-Object System.Drawing.Font('Segoe UI', 15)
@@ -58,10 +60,14 @@ Add-Choice 'size' 'Lijndikte (%)' @(50,75,100,125,150,200) 154
 # Dutch labels in the UI; settings.json keeps the English values.
 $qualityLabels = [ordered]@{ 'Laag' = 'Low'; 'Gemiddeld' = 'Balanced'; 'Hoog' = 'High' }
 Add-Choice 'quality' 'Simulatiekwaliteit' @($qualityLabels.Keys) 196
+$frameLimitLabels = [ordered]@{ '30 fps (zuinigst)' = 30; '60 fps (aanbevolen)' = 60; 'Gelijk aan beeldscherm' = 0 }
+Add-Choice 'frameLimit' 'Beelden per seconde' @($frameLimitLabels.Keys) 238
+$gpuLabels = [ordered]@{ 'Zuinig (ingebouwde GPU)' = 'LowPower'; 'Snelste videokaart' = 'HighPerformance' }
+Add-Choice 'gpu' 'Videokaart' @($gpuLabels.Keys) 280
 $clock = New-Object System.Windows.Forms.CheckBox
 $clock.Text = 'Klok tonen (24-uurs, bovenaan in het midden)'
 $clock.AccessibleName = 'Klok tonen'
-$clock.SetBounds(24, 238, 400, 30)
+$clock.SetBounds(24, 322, 400, 30)
 $form.Controls.Add($clock)
 $monitorLabels = [ordered]@{ 'Hoofdbeeldscherm' = 'Primary' }
 $index = 0
@@ -74,11 +80,18 @@ foreach ($screen in [System.Windows.Forms.Screen]::AllScreens) {
 if ($values.clockMonitor -and $values.clockMonitor -notin @($monitorLabels.Values)) {
     $monitorLabels["Beeldscherm niet beschikbaar: $($values.clockMonitor)"] = $values.clockMonitor
 }
-Add-Choice 'clockMonitor' 'Klok op beeldscherm' @($monitorLabels.Keys) 280
+Add-Choice 'clockMonitor' 'Klok op beeldscherm' @($monitorLabels.Keys) 364
 $clock.Add_CheckedChanged({ $controls.clockMonitor.Enabled = $clock.Checked })
+# Select the label for a stored value; missing values fall back to the default.
+function Set-Mapped($name, $labels, $value, $default) {
+    if ($null -eq $value) { $value = $default }
+    foreach ($label in $labels.Keys) { if ($labels[$label] -eq $value) { $controls[$name].SelectedItem = $label } }
+}
 function Set-Choices($prefs) {
     foreach ($name in @('palette','speed','size')) { $controls[$name].SelectedItem = [string]$prefs[$name] }
-    foreach ($label in $qualityLabels.Keys) { if ($qualityLabels[$label] -eq $prefs.quality) { $controls.quality.SelectedItem = $label } }
+    Set-Mapped 'quality' $qualityLabels $prefs.quality $defaults.quality
+    Set-Mapped 'frameLimit' $frameLimitLabels $prefs.frameLimit $defaults.frameLimit
+    Set-Mapped 'gpu' $gpuLabels $prefs.gpu $defaults.gpu
     $clock.Checked = ($prefs.clockEnabled -eq $true)
     $selected = 'Hoofdbeeldscherm'
     foreach ($label in $monitorLabels.Keys) { if ($monitorLabels[$label] -eq $prefs.clockMonitor) { $selected = $label } }
@@ -87,23 +100,23 @@ function Set-Choices($prefs) {
 }
 Set-Choices $values
 $note = New-Object System.Windows.Forms.Label
-$note.Text = if ($warning) { $warning } else { 'Wijzigingen gaan in zodra Flux of het voorbeeld in Windows opnieuw start. Een hogere kwaliteit vraagt meer van de videokaart.' }
-$note.SetBounds(24, 328, 410, 60)
+$note.Text = if ($warning) { $warning } else { 'Wijzigingen gaan in zodra Flux of het voorbeeld in Windows opnieuw start. Een hogere kwaliteit of meer beelden per seconde vraagt meer van de videokaart.' }
+$note.SetBounds(24, 412, 410, 60)
 $form.Controls.Add($note)
 $restore = New-Object System.Windows.Forms.Button
 $restore.Text = 'Standaardwaarden'
-$restore.SetBounds(24, 406, 140, 32)
+$restore.SetBounds(24, 490, 140, 32)
 $restore.Add_Click({ Set-Choices $defaults })
 $form.Controls.Add($restore)
 $cancel = New-Object System.Windows.Forms.Button
 $cancel.Text = 'Annuleren'
-$cancel.SetBounds(236, 406, 90, 32)
+$cancel.SetBounds(236, 490, 90, 32)
 $cancel.Add_Click({ $form.Close() })
 $form.CancelButton = $cancel
 $form.Controls.Add($cancel)
 $save = New-Object System.Windows.Forms.Button
 $save.Text = 'Opslaan'
-$save.SetBounds(338, 406, 94, 32)
+$save.SetBounds(338, 490, 94, 32)
 $form.AcceptButton = $save
 $form.Controls.Add($save)
 function Save-Preferences {
@@ -112,6 +125,8 @@ function Save-Preferences {
         speed = [int]$controls.speed.SelectedItem
         size = [int]$controls.size.SelectedItem
         quality = [string]$qualityLabels[[string]$controls.quality.SelectedItem]
+        frameLimit = [int]$frameLimitLabels[[string]$controls.frameLimit.SelectedItem]
+        gpu = [string]$gpuLabels[[string]$controls.gpu.SelectedItem]
         clockEnabled = [bool]$clock.Checked
         clockMonitor = [string]$monitorLabels[[string]$controls.clockMonitor.SelectedItem]
     }
@@ -138,10 +153,10 @@ try {
         # The caller supplies an isolated test path; never point this at real preferences.
         $form.Show()
         [System.Windows.Forms.Application]::DoEvents()
-        Set-Choices @{ palette='Plasma'; speed=150; size=125; quality='High'; clockEnabled=$true; clockMonitor='Primary' }
+        Set-Choices @{ palette='Plasma'; speed=150; size=125; quality='High'; frameLimit=0; gpu='HighPerformance'; clockEnabled=$true; clockMonitor='Primary' }
         Save-Preferences
         $saved = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
-        if ($saved.palette -ne 'Plasma' -or $saved.speed -ne 150 -or $saved.size -ne 125 -or $saved.quality -ne 'High') { throw 'Preference save mismatch.' }
+        if ($saved.palette -ne 'Plasma' -or $saved.speed -ne 150 -or $saved.size -ne 125 -or $saved.quality -ne 'High' -or $saved.frameLimit -ne 0 -or $saved.gpu -ne 'HighPerformance') { throw 'Preference save mismatch.' }
         # Exercise replacement as well as initial creation; the previous bug only
         # affected an existing settings file.
         Set-Choices @{ palette='Aurora'; speed=75; size=200; quality='Low' }
@@ -151,7 +166,7 @@ try {
         Set-Choices @{ palette='Plasma'; speed=150; size=125; quality='High'; clockEnabled=$true; clockMonitor='Primary' }
         Save-Preferences
         $restore.PerformClick()
-        if ($controls.palette.SelectedItem -ne 'Original' -or $controls.speed.SelectedItem -ne '100' -or $controls.size.SelectedItem -ne '100' -or $qualityLabels[[string]$controls.quality.SelectedItem] -ne 'Balanced') { throw 'Restore defaults failed.' }
+        if ($controls.palette.SelectedItem -ne 'Original' -or $controls.speed.SelectedItem -ne '100' -or $controls.size.SelectedItem -ne '100' -or $qualityLabels[[string]$controls.quality.SelectedItem] -ne 'Balanced' -or $frameLimitLabels[[string]$controls.frameLimit.SelectedItem] -ne 60 -or $gpuLabels[[string]$controls.gpu.SelectedItem] -ne 'LowPower') { throw 'Restore defaults failed.' }
         if ($clock.Checked -or $controls.clockMonitor.Enabled) { throw 'Clock defaults failed.' }
         $beforeCancel = Get-Content -LiteralPath $settingsPath -Raw
         $cancel.PerformClick()
