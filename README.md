@@ -141,14 +141,14 @@ Open **Settings** in Windows Screen Saver Settings, or run:
 .\target\release\Flux.exe /c
 ```
 
-- **Color palette:** Original, Plasma, Poolside, Freedom, or Aurora.
-- **Animation speed:** 50–200% of the default speed.
-- **Line size:** 50–200%, independent of display DPI.
-- **Simulation quality:** Low, Balanced (default), or High. Higher quality uses more GPU resources on each display.
-- **Show clock:** Off by default; displays local time in 24-hour format at the top center.
-- **Clock display:** Primary display or a specific monitor. If that monitor is unavailable, the clock falls back to the primary display. Windowed mode and the Windows preview show the clock when enabled.
+- **Kleurenpalet** (Color palette): Original, Plasma, Poolside, Freedom, or Aurora.
+- **Animatiesnelheid** (Animation speed): 50–200% of the default speed.
+- **Lijndikte** (Line size): 50–200%, independent of display DPI.
+- **Simulatiekwaliteit** (Simulation quality): Laag, Gemiddeld (default), or Hoog. Higher quality uses more GPU resources on each display.
+- **Klok tonen** (Show clock): Off by default; displays local time in 24-hour format at the top center.
+- **Klok op beeldscherm** (Clock display): Hoofdbeeldscherm or a specific monitor. If that monitor is unavailable, the clock falls back to the primary display. Windowed mode and the Windows preview show the clock when enabled.
 
-**Save** writes preferences to `%LOCALAPPDATA%\Flux\settings.json`. **Cancel** leaves the file unchanged. **Restore defaults** resets the controls; use Save to keep those values.
+The settings window is in Dutch. **Opslaan** (Save) writes preferences to `%LOCALAPPDATA%\Flux\settings.json`. **Annuleren** (Cancel) leaves the file unchanged. **Standaardwaarden** (Restore defaults) resets the controls; use Opslaan to keep those values.
 
 Preferences apply when a new desktop, screensaver, or preview instance starts. A running animation is not updated live. Missing settings use defaults; unreadable or invalid files produce a log warning and safe defaults. Saving from the settings window replaces invalid files.
 

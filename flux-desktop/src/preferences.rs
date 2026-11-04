@@ -98,13 +98,13 @@ pub fn configure() -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err("The settings window could not be opened or completed.".into())
+        Err("Het instellingenvenster kon niet worden geopend of afgerond.".into())
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 pub fn configure() -> Result<(), String> {
-    Err("Settings are currently available on Windows only.".into())
+    Err("Instellingen zijn alleen beschikbaar op Windows.".into())
 }
 
 #[cfg(test)]

@@ -20,11 +20,11 @@ if (Test-Path -LiteralPath $settingsPath) {
             $values.quality -notin @('Low','Balanced','High')) { throw 'Invalid settings values.' }
     } catch {
         $values = $defaults.Clone()
-        $warning = 'Saved settings could not be read. Defaults are shown; Save will replace the file.'
+        $warning = 'De opgeslagen instellingen konden niet worden gelezen. De standaardwaarden worden getoond; Opslaan vervangt het bestand.'
     }
 }
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Flux settings'
+$form.Text = 'Flux-instellingen'
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
@@ -33,7 +33,7 @@ $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 $form.AutoScaleMode = 'Dpi'
 $form.ClientSize = New-Object System.Drawing.Size(460, 462)
 $heading = New-Object System.Windows.Forms.Label
-$heading.Text = 'Make Flux your own'
+$heading.Text = 'Stel Flux naar wens in'
 $heading.Font = New-Object System.Drawing.Font('Segoe UI', 15)
 $heading.SetBounds(24, 18, 410, 35)
 $form.Controls.Add($heading)
@@ -52,54 +52,57 @@ function Add-Choice($name, $labelText, $items, $top) {
     $form.Controls.Add($combo)
     $controls[$name] = $combo
 }
-Add-Choice 'palette' 'Color palette' @('Original','Plasma','Poolside','Freedom','Aurora') 70
-Add-Choice 'speed' 'Animation speed (%)' @(50,75,100,125,150,200) 112
-Add-Choice 'size' 'Line size (%)' @(50,75,100,125,150,200) 154
-Add-Choice 'quality' 'Simulation quality' @('Low','Balanced','High') 196
+Add-Choice 'palette' 'Kleurenpalet' @('Original','Plasma','Poolside','Freedom','Aurora') 70
+Add-Choice 'speed' 'Animatiesnelheid (%)' @(50,75,100,125,150,200) 112
+Add-Choice 'size' 'Lijndikte (%)' @(50,75,100,125,150,200) 154
+# Dutch labels in the UI; settings.json keeps the English values.
+$qualityLabels = [ordered]@{ 'Laag' = 'Low'; 'Gemiddeld' = 'Balanced'; 'Hoog' = 'High' }
+Add-Choice 'quality' 'Simulatiekwaliteit' @($qualityLabels.Keys) 196
 $clock = New-Object System.Windows.Forms.CheckBox
-$clock.Text = 'Show clock (24-hour, top center)'
-$clock.AccessibleName = 'Show clock'
+$clock.Text = 'Klok tonen (24-uurs, bovenaan in het midden)'
+$clock.AccessibleName = 'Klok tonen'
 $clock.SetBounds(24, 238, 400, 30)
 $form.Controls.Add($clock)
-$monitorLabels = [ordered]@{ 'Primary display' = 'Primary' }
+$monitorLabels = [ordered]@{ 'Hoofdbeeldscherm' = 'Primary' }
 $index = 0
 foreach ($screen in [System.Windows.Forms.Screen]::AllScreens) {
     $index++
-    $label = "Display $index - $($screen.Bounds.Width) x $($screen.Bounds.Height)"
-    if ($screen.Primary) { $label += ' (primary)' }
+    $label = "Beeldscherm $index - $($screen.Bounds.Width) x $($screen.Bounds.Height)"
+    if ($screen.Primary) { $label += ' (hoofdscherm)' }
     $monitorLabels[$label] = $screen.DeviceName
 }
 if ($values.clockMonitor -and $values.clockMonitor -notin @($monitorLabels.Values)) {
-    $monitorLabels["Unavailable display: $($values.clockMonitor)"] = $values.clockMonitor
+    $monitorLabels["Beeldscherm niet beschikbaar: $($values.clockMonitor)"] = $values.clockMonitor
 }
-Add-Choice 'clockMonitor' 'Clock display' @($monitorLabels.Keys) 280
+Add-Choice 'clockMonitor' 'Klok op beeldscherm' @($monitorLabels.Keys) 280
 $clock.Add_CheckedChanged({ $controls.clockMonitor.Enabled = $clock.Checked })
 function Set-Choices($prefs) {
-    foreach ($name in @('palette','speed','size','quality')) { $controls[$name].SelectedItem = [string]$prefs[$name] }
+    foreach ($name in @('palette','speed','size')) { $controls[$name].SelectedItem = [string]$prefs[$name] }
+    foreach ($label in $qualityLabels.Keys) { if ($qualityLabels[$label] -eq $prefs.quality) { $controls.quality.SelectedItem = $label } }
     $clock.Checked = ($prefs.clockEnabled -eq $true)
-    $selected = 'Primary display'
+    $selected = 'Hoofdbeeldscherm'
     foreach ($label in $monitorLabels.Keys) { if ($monitorLabels[$label] -eq $prefs.clockMonitor) { $selected = $label } }
     $controls.clockMonitor.SelectedItem = $selected
     $controls.clockMonitor.Enabled = $clock.Checked
 }
 Set-Choices $values
 $note = New-Object System.Windows.Forms.Label
-$note.Text = if ($warning) { $warning } else { 'Changes apply the next time Flux or its Windows preview starts. Higher quality uses more GPU resources.' }
+$note.Text = if ($warning) { $warning } else { 'Wijzigingen gaan in zodra Flux of het voorbeeld in Windows opnieuw start. Een hogere kwaliteit vraagt meer van de videokaart.' }
 $note.SetBounds(24, 328, 410, 60)
 $form.Controls.Add($note)
 $restore = New-Object System.Windows.Forms.Button
-$restore.Text = 'Restore defaults'
+$restore.Text = 'Standaardwaarden'
 $restore.SetBounds(24, 406, 140, 32)
 $restore.Add_Click({ Set-Choices $defaults })
 $form.Controls.Add($restore)
 $cancel = New-Object System.Windows.Forms.Button
-$cancel.Text = 'Cancel'
+$cancel.Text = 'Annuleren'
 $cancel.SetBounds(236, 406, 90, 32)
 $cancel.Add_Click({ $form.Close() })
 $form.CancelButton = $cancel
 $form.Controls.Add($cancel)
 $save = New-Object System.Windows.Forms.Button
-$save.Text = 'Save'
+$save.Text = 'Opslaan'
 $save.SetBounds(338, 406, 94, 32)
 $form.AcceptButton = $save
 $form.Controls.Add($save)
@@ -108,7 +111,7 @@ function Save-Preferences {
         palette = [string]$controls.palette.SelectedItem
         speed = [int]$controls.speed.SelectedItem
         size = [int]$controls.size.SelectedItem
-        quality = [string]$controls.quality.SelectedItem
+        quality = [string]$qualityLabels[[string]$controls.quality.SelectedItem]
         clockEnabled = [bool]$clock.Checked
         clockMonitor = [string]$monitorLabels[[string]$controls.clockMonitor.SelectedItem]
     }
@@ -128,7 +131,7 @@ function Save-Preferences {
 }
 $save.Add_Click({
     try { Save-Preferences; $form.Close() }
-    catch { [void][System.Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, 'Unable to save Flux settings', 'OK', 'Error') }
+    catch { [void][System.Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, 'Flux-instellingen konden niet worden opgeslagen', 'OK', 'Error') }
 })
 try {
     if ($TestMode) {
@@ -148,7 +151,7 @@ try {
         Set-Choices @{ palette='Plasma'; speed=150; size=125; quality='High'; clockEnabled=$true; clockMonitor='Primary' }
         Save-Preferences
         $restore.PerformClick()
-        if ($controls.palette.SelectedItem -ne 'Original' -or $controls.speed.SelectedItem -ne '100' -or $controls.size.SelectedItem -ne '100' -or $controls.quality.SelectedItem -ne 'Balanced') { throw 'Restore defaults failed.' }
+        if ($controls.palette.SelectedItem -ne 'Original' -or $controls.speed.SelectedItem -ne '100' -or $controls.size.SelectedItem -ne '100' -or $qualityLabels[[string]$controls.quality.SelectedItem] -ne 'Balanced') { throw 'Restore defaults failed.' }
         if ($clock.Checked -or $controls.clockMonitor.Enabled) { throw 'Clock defaults failed.' }
         $beforeCancel = Get-Content -LiteralPath $settingsPath -Raw
         $cancel.PerformClick()
