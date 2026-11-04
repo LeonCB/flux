@@ -40,7 +40,9 @@ cargo install --locked cargo-xwin
 XWIN_ACCEPT_LICENSE=1 cargo xwin build --release -p flux-desktop --target x86_64-pc-windows-msvc
 ```
 
-Result: `target/x86_64-pc-windows-msvc/release/Flux.exe`. The Flux icon is embedded in the executable.
+Result: `target/x86_64-pc-windows-msvc/release/Flux.exe`.
+
+The icon (`flux-desktop/Flux.ico`) is embedded in the executable.
 
 ## Run
 
@@ -107,9 +109,8 @@ Losing focus does not close the screensaver.
 | Directory | Purpose |
 | --- | --- |
 | `flux/` | GPU renderer, shaders, and simulation tests |
-| `flux-desktop/` | `Flux.exe`: screensaver, settings window, and desktop tests |
-| `packaging/windows/` | `Flux.ico` and legacy installer sources (not needed to build) |
-| `scripts/`, `docs/` | Legacy packaging/release scripts and notes inherited from Luma |
+| `flux-desktop/` | `Flux.exe`: screensaver, settings window, icon, and desktop tests |
+| `docs/` | README banner |
 
 ## Credits and license
 
