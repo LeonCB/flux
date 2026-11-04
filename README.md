@@ -13,7 +13,6 @@ Flux is an independent MIT-licensed fork, currently under development.
 - Fullscreen animation on each display connected at startup.
 - Independent scenes with per-monitor resolution and DPI scaling.
 - Five color palettes, including Aurora: teal, violet, and pink inspired by northern lights.
-- An optional local-time clock, centered at the top of a chosen display.
 - Hidden cursor in screensaver mode.
 - Exit all screens with a key press, mouse click, scroll, or mouse movement.
 - A two-second input grace period after each window's first frame prevents accidental startup exits. Keyboard auto-repeat is ignored; mouse movement uses an 8-logical-pixel threshold.
@@ -147,8 +146,6 @@ Open **Settings** in Windows Screen Saver Settings, or run:
 - **Simulatiekwaliteit** (Simulation quality): Laag, Gemiddeld (default), or Hoog. Higher quality uses more GPU resources on each display.
 - **Beelden per seconde** (Frame rate): 30, 60 (default), or the display refresh rate. On 120/144 Hz displays the 60 fps limit saves GPU power without changing the animation speed; displays at or below the limit simply follow vsync.
 - **Videokaart** (GPU): Zuinig (default, prefers the integrated GPU on laptops with two GPUs) or Snelste videokaart.
-- **Klok tonen** (Show clock): Off by default; displays local time in 24-hour format at the top center.
-- **Klok op beeldscherm** (Clock display): Hoofdbeeldscherm or a specific monitor. If that monitor is unavailable, the clock falls back to the primary display. Windowed mode and the Windows preview show the clock when enabled.
 
 The settings window is in Dutch. **Opslaan** (Save) writes preferences to `%LOCALAPPDATA%\Flux\settings.json`. **Annuleren** (Cancel) leaves the file unchanged. **Standaardwaarden** (Restore defaults) resets the controls; use Opslaan to keep those values.
 
@@ -214,7 +211,7 @@ Both graphical and script-based per-user installers are available.
 | Directory | Purpose |
 | --- | --- |
 | `flux/` | GPU renderer, shaders, and simulation tests |
-| `flux-desktop/` | Windows screensaver, settings, clock, and desktop tests |
+| `flux-desktop/` | Windows screensaver, settings, and desktop tests |
 | `scripts/` | Build, package, and Windows integration checks |
 | `packaging/windows/` | Per-user installer and uninstaller |
 | `docs/` | Artwork, release preparation and validation evidence |

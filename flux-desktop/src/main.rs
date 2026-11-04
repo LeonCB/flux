@@ -1,7 +1,6 @@
 // Disable the console window that pops up when you launch the .exe
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod clock_overlay;
 mod preferences;
 mod screensaver;
 use image::RgbaImage;
@@ -121,7 +120,6 @@ struct FluxApp {
     app: Option<App>,
     start: Instant,
     first_frame: Option<Instant>,
-    clock: Option<clock_overlay::Clock>,
     /// Earliest moment this display should draw its next frame.
     next_frame: Instant,
     /// Minimum time between frames, or None to follow vsync.
@@ -198,16 +196,7 @@ impl ApplicationHandler for MultiMonitorApp {
         log::info!("Starting {:?} on {} display(s)", self.mode, monitors.len());
         let preferences = preferences::load();
         log::info!("Loaded preferences: {preferences:?}");
-        let clock_monitor = monitors
-            .iter()
-            .flatten()
-            .find(|monitor| monitor.name().as_deref() == Some(preferences.clock_monitor.as_str()))
-            .cloned()
-            .or_else(|| event_loop.primary_monitor());
         for monitor in monitors {
-            let mut display_preferences = preferences.clone();
-            display_preferences.clock_enabled &=
-                self.mode != Mode::Saver || monitor == clock_monitor;
             if let Some(monitor) = &monitor {
                 log::info!(
                     "Display {:?}: position={:?}, size={:?}, scale={}",
@@ -220,14 +209,13 @@ impl ApplicationHandler for MultiMonitorApp {
             let mut display = FluxApp {
                 mode: self.mode,
                 monitor,
-                preferences: display_preferences,
+                preferences: preferences.clone(),
                 mouse_exit: MouseExit::default(),
                 window: None,
                 gpu: None,
                 app: None,
                 start: Instant::now(),
                 first_frame: None,
-                clock: None,
                 next_frame: Instant::now(),
                 frame_interval: None,
             };
@@ -255,6 +243,17 @@ impl ApplicationHandler for MultiMonitorApp {
         }) {
             display.window_event(event_loop, window_id, event);
         }
+        if event_loop.exiting() {
+            // Reveal the desktop at once; GPU teardown can take a moment,
+            // especially on a busy integrated GPU.
+            for window in self
+                .displays
+                .iter()
+                .filter_map(|display| display.window.as_ref())
+            {
+                window.set_visible(false);
+            }
+        }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -277,6 +276,9 @@ impl ApplicationHandler for MultiMonitorApp {
                 if size.width == 0 || size.height == 0 {
                     continue;
                 }
+            }
+            if event_loop.exiting() {
+                return;
             }
             let Some(id) = display.window.as_ref().map(|window| window.id()) else {
                 continue;
@@ -450,7 +452,8 @@ impl ApplicationHandler for FluxApp {
             width: initial_size.physical_width,
             height: initial_size.physical_height,
             present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
+            // One queued frame keeps input (and exit) responsive on slow GPUs.
+            desired_maximum_frame_latency: 1,
             alpha_mode: swapchain_capabilities.alpha_modes[0],
             view_formats: vec![],
             color_space: surface_output.color_space,
@@ -458,13 +461,6 @@ impl ApplicationHandler for FluxApp {
 
         if size.is_some() {
             window_surface.configure(&device, &config);
-        }
-        if self.preferences.clock_enabled {
-            self.clock = Some(clock_overlay::Clock::new(&device, surface_output.format));
-            log::info!(
-                "Clock enabled on {:?}",
-                self.monitor.as_ref().and_then(|m| m.name())
-            );
         }
         let settings = Arc::new(self.preferences.renderer_settings());
         let flux = Flux::new(
@@ -628,16 +624,6 @@ impl ApplicationHandler for FluxApp {
                         * (self.preferences.speed as f64 / 100.0),
                 );
 
-                if let Some(clock) = &self.clock {
-                    clock.draw(
-                        &gpu.command_queue,
-                        &mut encoder,
-                        &view,
-                        gpu.config.width,
-                        gpu.config.height,
-                        window.scale_factor(),
-                    );
-                }
                 gpu.command_queue.submit(Some(encoder.finish()));
                 window.pre_present_notify();
                 gpu.command_queue.present(frame);
