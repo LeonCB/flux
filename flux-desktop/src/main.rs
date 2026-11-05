@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 /// How long to pause a display that is hidden, minimized or has no size.
 const IDLE_RETRY: Duration = Duration::from_millis(100);
+/// How often to check again while Windows reports the display as off.
+const DISPLAY_OFF_RETRY: Duration = Duration::from_millis(500);
 
 use winit::{
     application::ApplicationHandler,
@@ -262,6 +264,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode,
         displays: Vec::new(),
         gpu: None,
+        _display_power: screensaver::DisplayPowerWatch::start(),
     };
     event_loop.run_app(&mut flux_app)?;
     Ok(())
@@ -272,6 +275,7 @@ struct MultiMonitorApp {
     mode: Mode,
     displays: Vec<FluxApp>,
     gpu: Option<SharedGpu>,
+    _display_power: Option<screensaver::DisplayPowerWatch>,
 }
 
 impl ApplicationHandler for MultiMonitorApp {
@@ -290,8 +294,14 @@ impl ApplicationHandler for MultiMonitorApp {
             vec![None]
         };
         log::info!("Starting {:?} on {} display(s)", self.mode, monitors.len());
-        let preferences = preferences::load();
+        let mut preferences = preferences::load();
         log::info!("Loaded preferences: {preferences:?}");
+        if matches!(self.mode, Mode::Preview(_)) {
+            // The preview pane is tiny: low quality at 30 fps looks the same.
+            preferences.quality = "Low".into();
+            preferences.frame_limit = 30;
+            log::info!("Preview uses low quality at 30 fps");
+        }
         for monitor in monitors {
             if let Some(monitor) = &monitor {
                 log::info!(
@@ -390,6 +400,10 @@ impl ApplicationHandler for MultiMonitorApp {
             let Some(id) = display.window.as_ref().map(|window| window.id()) else {
                 continue;
             };
+            if screensaver::display_off() {
+                // Nobody can see the animation; input still wakes the loop.
+                display.next_frame = now + DISPLAY_OFF_RETRY;
+            }
             if display.next_frame <= now {
                 display.window_event(event_loop, id, WindowEvent::RedrawRequested);
             }

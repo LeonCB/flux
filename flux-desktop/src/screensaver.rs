@@ -166,3 +166,138 @@ pub fn preview_size(handle: usize) -> Option<winit::dpi::PhysicalSize<u32>> {
 pub fn preview_size(_handle: usize) -> Option<winit::dpi::PhysicalSize<u32>> {
     None
 }
+
+/// Whether Windows reports the console display as off. Updated by
+/// [`DisplayPowerWatch`]; while it is off there is nothing to draw for.
+static DISPLAY_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn display_off() -> bool {
+    DISPLAY_OFF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Subscription to display on/off notifications; unsubscribes when dropped.
+#[cfg(target_os = "windows")]
+pub struct DisplayPowerWatch {
+    handle: windows_sys::Win32::System::Power::HPOWERNOTIFY,
+    // Windows keeps a pointer to these parameters while subscribed.
+    _parameters: Box<windows_sys::Win32::System::Power::DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS>,
+}
+
+#[cfg(target_os = "windows")]
+impl DisplayPowerWatch {
+    pub fn start() -> Option<Self> {
+        use windows_sys::Win32::System::Power::{
+            DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, RegisterPowerSettingNotification,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
+        let parameters = Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+            Callback: Some(display_state_changed),
+            Context: std::ptr::null_mut(),
+        });
+        // Windows reports the current state right after subscribing.
+        let handle = unsafe {
+            RegisterPowerSettingNotification(
+                &*parameters as *const DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS as _,
+                &GUID_CONSOLE_DISPLAY_STATE,
+                DEVICE_NOTIFY_CALLBACK,
+            )
+        };
+        if handle == 0 {
+            log::warn!("Cannot watch the display power state; drawing continues while it is off");
+            return None;
+        }
+        Some(Self {
+            handle,
+            _parameters: parameters,
+        })
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for DisplayPowerWatch {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::System::Power::UnregisterPowerSettingNotification(self.handle)
+        };
+    }
+}
+
+/// GUID_CONSOLE_DISPLAY_STATE: data is 0 (off), 1 (on) or 2 (dimmed).
+#[cfg(target_os = "windows")]
+const GUID_CONSOLE_DISPLAY_STATE: windows_sys::core::GUID =
+    windows_sys::core::GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn display_state_changed(
+    _context: *const std::ffi::c_void,
+    kind: u32,
+    setting: *const std::ffi::c_void,
+) -> u32 {
+    use windows_sys::Win32::System::Power::POWERBROADCAST_SETTING;
+    use windows_sys::Win32::UI::WindowsAndMessaging::PBT_POWERSETTINGCHANGE;
+    if kind != PBT_POWERSETTINGCHANGE || setting.is_null() {
+        return 0;
+    }
+    // Windows passes a POWERBROADCAST_SETTING with at least one data byte.
+    let setting = unsafe { &*(setting as *const POWERBROADCAST_SETTING) };
+    let (guid, expected) = (setting.PowerSetting, GUID_CONSOLE_DISPLAY_STATE);
+    let is_display_state = (guid.data1, guid.data2, guid.data3, guid.data4)
+        == (
+            expected.data1,
+            expected.data2,
+            expected.data3,
+            expected.data4,
+        );
+    if is_display_state && setting.DataLength >= 1 {
+        let off = setting.Data[0] == 0;
+        let was_off = DISPLAY_OFF.swap(off, std::sync::atomic::Ordering::Relaxed);
+        if off != was_off {
+            log::info!(
+                "Display turned {}",
+                if off { "off; pausing" } else { "on; resuming" }
+            );
+        }
+    }
+    0
+}
+
+#[cfg(not(target_os = "windows"))]
+pub struct DisplayPowerWatch;
+
+#[cfg(not(target_os = "windows"))]
+impl DisplayPowerWatch {
+    pub fn start() -> Option<Self> {
+        None
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod display_power_tests {
+    use super::*;
+    use windows_sys::Win32::System::Power::POWERBROADCAST_SETTING;
+    use windows_sys::Win32::UI::WindowsAndMessaging::PBT_POWERSETTINGCHANGE;
+
+    fn notify(state: u8) {
+        let setting = POWERBROADCAST_SETTING {
+            PowerSetting: GUID_CONSOLE_DISPLAY_STATE,
+            DataLength: 4,
+            Data: [state],
+        };
+        let pointer = &setting as *const POWERBROADCAST_SETTING as *const std::ffi::c_void;
+        unsafe { display_state_changed(std::ptr::null(), PBT_POWERSETTINGCHANGE, pointer) };
+    }
+
+    #[test]
+    fn pauses_only_while_the_display_is_off() {
+        notify(0);
+        assert!(display_off());
+        notify(2); // dimmed: still visible, keep drawing
+        assert!(!display_off());
+        notify(0);
+        notify(1);
+        assert!(!display_off());
+        // Other notifications are ignored.
+        unsafe { display_state_changed(std::ptr::null(), 0, std::ptr::null()) };
+        assert!(!display_off());
+    }
+}
