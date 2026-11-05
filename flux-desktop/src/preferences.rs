@@ -73,83 +73,70 @@ pub fn path() -> Result<PathBuf, String> {
         .ok_or_else(|| "The local application data folder is unavailable.".into())
 }
 
-pub fn load() -> Preferences {
-    let result = path().and_then(|path| match std::fs::read_to_string(path) {
+/// Read settings.json; `Err` means the file exists but cannot be used.
+fn read() -> Result<Preferences, String> {
+    let path = path()?;
+    match std::fs::read_to_string(path) {
         Ok(json) => Preferences::parse(&json),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(error) => Err(error.to_string()),
-    });
-    match result {
-        Ok(prefs) => prefs,
+    }
+}
+
+pub fn load() -> Preferences {
+    read().unwrap_or_else(|error| {
+        log::warn!("Cannot load preferences; using defaults: {error}");
+        Preferences::default()
+    })
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+/// Preferences for the settings window, plus whether the file was unusable.
+pub fn load_for_editing() -> (Preferences, bool) {
+    match read() {
+        Ok(prefs) => (prefs, false),
         Err(error) => {
-            log::warn!("Cannot load preferences; using defaults: {error}");
-            Preferences::default()
+            log::warn!("Cannot load preferences; showing defaults: {error}");
+            (Preferences::default(), true)
         }
     }
 }
 
-#[cfg(target_os = "windows")]
-fn settings_command(script: &str, file: PathBuf) -> Result<std::process::Command, String> {
-    use std::os::windows::process::CommandExt;
-    // Embed the form so the installed .scr remains a standalone artifact.
-    let powershell =
-        PathBuf::from(std::env::var_os("SystemRoot").ok_or("SystemRoot is unavailable")?)
-            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let mut command = std::process::Command::new(powershell);
-    command
-        .args(["-NoProfile", "-STA", "-NonInteractive", "-Command", script])
-        .env("FLUX_SETTINGS_PATH", file)
-        .creation_flags(0x08000000); // CREATE_NO_WINDOW: display only the settings form.
-    Ok(command)
-}
-
-#[cfg(target_os = "windows")]
-pub fn configure() -> Result<(), String> {
-    let status = settings_command(include_str!("settings-form.ps1"), path()?)?
-        .status()
-        .map_err(|error| error.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("Het instellingenvenster kon niet worden geopend of afgerond.".into())
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+/// Write preferences via a temporary file, so a failed save never leaves a
+/// half-written settings.json behind.
+pub fn save(path: &std::path::Path, prefs: &Preferences) -> Result<(), String> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     }
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn configure() -> Result<(), String> {
-    Err("Instellingen zijn alleen beschikbaar op Windows.".into())
+    let json = serde_json::to_string_pretty(prefs).map_err(|error| error.to_string())?;
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, json).map_err(|error| error.to_string())?;
+    std::fs::rename(&temporary, path).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "windows")]
     #[test]
-    #[ignore = "opens a Windows Forms settings panel"]
-    fn embedded_settings_form_saves_and_cancels_through_the_production_launcher() {
+    fn save_writes_a_file_that_loads_back() {
         let directory =
             std::env::temp_dir().join(format!("flux-settings-test-{}", std::process::id()));
         let path = directory.join("settings.json");
-        let script = include_str!("settings-form.ps1")
-            .replace("param([switch]$TestMode)", "$TestMode = $true");
-        let output = settings_command(&script, path.clone())
-            .unwrap()
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let saved = Preferences::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(saved.palette, ColorPreset::Plasma);
-        assert_eq!(saved.speed, 150);
-        assert_eq!(saved.size, 125);
-        assert_eq!(saved.quality, "High");
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_dir(directory).unwrap();
+        let prefs = Preferences {
+            palette: ColorPreset::Aurora,
+            frame_limit: 30,
+            ..Default::default()
+        };
+        save(&path, &prefs).unwrap();
+        save(&path, &prefs).unwrap(); // replacing an existing file works too
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(Preferences::parse(&json).unwrap(), prefs);
+        assert!(!path.with_extension("json.tmp").exists());
+        std::fs::remove_dir_all(directory).unwrap();
     }
+
     #[test]
     fn defaults_and_partial_files_preserve_original_rendering() {
         assert_eq!(Preferences::parse("{}").unwrap(), Preferences::default());

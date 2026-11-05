@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod preferences;
+mod settings_window;
 mod screensaver;
 use image::RgbaImage;
 use screensaver::{Mode, MouseExit};
@@ -155,7 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     match mode {
         Mode::Configure => {
-            if let Err(error) = preferences::configure() {
+            if let Err(error) = settings_window::run() {
                 screensaver::show_message(&error);
             }
             return Ok(());
