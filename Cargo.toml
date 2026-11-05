@@ -12,12 +12,12 @@ homepage = "https://github.com/LeonCB/flux"
 repository = "https://github.com/LeonCB/flux"
 authors = ["Leon Buitendam", "Kenan Kasumović", "Sander Melnikov <hey@sandydoo.me>"]
 
+# Backends are chosen per platform in flux-desktop; the renderer itself
+# only needs WGSL support.
 [workspace.dependencies.wgpu]
 version = "30.0"
-
-[workspace.dependencies.image]
-features = ["jpeg", "png"]
-version = "0.25"
+default-features = false
+features = ["std", "parking_lot", "wgsl"]
 
 [workspace.dependencies]
 approx = "0.5.1"
@@ -39,12 +39,9 @@ serde_json = "1"
 thiserror = "2"
 winit = "0.30"
 
-# The unoptimized build is too slow
-[profile.dev.package.image]
-opt-level = 3
-
 [profile.release]
 codegen-units = 1 # Allow further optimisations by disabling parallel compilation
 lto = true        # Enable link-time optimisations
-opt-level = "s"   # Optimise for size
+opt-level = "z"   # Optimise for size; the heavy work runs on the GPU
 panic = "abort"   # Strip expensive panic unwinding code
+strip = true      # Leave debug symbols out of Flux.exe

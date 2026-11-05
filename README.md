@@ -22,6 +22,8 @@ Flux is an independent MIT-licensed fork, currently under development.
 
 The only build output you need is `Flux.exe`. There are no prebuilt downloads or installers.
 
+`Flux.exe` renders with Direct3D 12 only, which keeps it small (about 5 MB). It needs Windows 10 or 11; without a DirectX 12 GPU, Windows' built-in WARP software renderer is used.
+
 ### On Windows
 
 Requires a stable Rust toolchain (rustup) and Visual Studio Build Tools with the C++ x64 tools and Windows SDK.

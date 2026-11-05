@@ -2,7 +2,6 @@ use std::borrow::Cow;
 
 use crate::BackendCaps;
 
-pub mod color;
 pub mod fluid;
 pub mod lines;
 pub mod noise;

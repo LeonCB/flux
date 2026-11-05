@@ -2,7 +2,6 @@ use crate::{grid, render, rng, settings};
 use settings::Settings;
 
 use std::sync::Arc;
-use std::sync::Mutex;
 
 // The time at which the animation timer will reset to zero.
 const MAX_ELAPSED_TIME: f32 = 1000.0;
@@ -32,8 +31,6 @@ pub struct Flux {
     pub lines: render::lines::Context,
     noise_generator: render::noise::NoiseGenerator,
     debug_texture: render::texture::Context,
-
-    pub color_image: Arc<Mutex<Option<image::RgbaImage>>>,
 
     // A timestamp in milliseconds. Either host or video time.
     last_timestamp: f64,
@@ -74,16 +71,6 @@ impl Flux {
             self.lines
                 .update(device, queue, self.logical_size, &self.grid, &self.settings);
         }
-    }
-
-    pub fn sample_colors_from_image(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        image: &image::RgbaImage,
-    ) {
-        let texture_view = render::color::load_color_texture(device, queue, image);
-        self.sample_colors_from_texture_view(device, queue, texture_view);
     }
 
     pub fn sample_colors_from_texture_view(
@@ -179,7 +166,6 @@ impl Flux {
             lines,
             noise_generator,
             debug_texture,
-            color_image: Arc::new(Mutex::new(None)),
 
             last_timestamp: 0.0,
             elapsed_time: 0.0,

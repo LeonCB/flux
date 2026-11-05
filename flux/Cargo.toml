@@ -14,7 +14,6 @@ bytemuck.workspace = true
 getrandom.workspace = true
 glam.workspace = true
 half.workspace = true
-image.workspace = true
 log.workspace = true
 rand.workspace = true
 rand_pcg.workspace = true
@@ -26,3 +25,10 @@ wgpu.workspace = true
 
 [dev-dependencies]
 pollster.workspace = true
+
+# GPU tests need a backend; the library itself stays backend-neutral.
+[target.'cfg(windows)'.dev-dependencies]
+wgpu = { workspace = true, features = ["dx12"] }
+
+[target.'cfg(not(windows))'.dev-dependencies]
+wgpu = { workspace = true, features = ["vulkan", "metal"] }

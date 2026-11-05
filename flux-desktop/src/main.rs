@@ -4,9 +4,8 @@
 mod preferences;
 mod screensaver;
 mod settings_window;
-use image::RgbaImage;
 use screensaver::{Mode, MouseExit};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long to pause a display that is hidden, minimized or has no size.
@@ -29,38 +28,8 @@ use winit::platform::macos::WindowAttributesExtMacOS;
 use flux::{Flux, Settings, display_size::DisplaySize};
 
 struct App {
-    tx: mpsc::Sender<RgbaImage>,
-    rx: mpsc::Receiver<RgbaImage>,
-
     flux: Flux,
     _settings: Arc<Settings>,
-}
-
-impl App {
-    fn handle_pending_messages(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        while let Ok(image) = self.rx.try_recv() {
-            self.flux.sample_colors_from_image(device, queue, &image);
-        }
-    }
-
-    /// Decode a dropped image off the render thread (desktop mode only).
-    pub fn decode_image(&self, path: std::path::PathBuf) {
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let decoded = std::fs::read(&path)
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| {
-                    flux::render::color::Context::decode_color_texture(&bytes)
-                        .map_err(|error| error.to_string())
-                });
-            match decoded {
-                Ok(image) => {
-                    let _ = tx.send(image);
-                }
-                Err(error) => log::error!("Cannot use dropped image {path:?}: {error}"),
-            }
-        });
-    }
 }
 
 struct GpuState {
@@ -130,30 +99,21 @@ impl SharedGpu {
         window: &Arc<Window>,
         power_preference: wgpu::PowerPreference,
     ) -> Result<(Self, wgpu::Surface<'static>), String> {
-        // DX12/Vulkan/Metal first: skipping OpenGL probing speeds up startup.
-        // Fall back to every backend for systems without a modern driver.
-        let (instance, surface, adapter) = [wgpu::Backends::PRIMARY, wgpu::Backends::all()]
-            .into_iter()
-            .find_map(|backends| {
-                let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-                descriptor.backends = backends;
-                let instance = wgpu::Instance::new(descriptor.with_env());
-                let surface = instance.create_surface(window.clone()).ok()?;
-                let adapter =
-                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                        power_preference,
-                        force_fallback_adapter: false,
-                        compatible_surface: Some(&surface),
-                        apply_limit_buckets: false,
-                    }))
-                    .ok()?;
-                log::info!(
-                    "Adapter ({backends:?}, {power_preference:?}): {:?}",
-                    adapter.get_info()
-                );
-                Some((instance, surface, adapter))
-            })
-            .ok_or("Er is geen geschikte videokaart gevonden (DirectX 12, Vulkan of OpenGL).")?;
+        // Only the backends compiled in are used: Direct3D 12 on Windows.
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle().with_env());
+        let no_gpu = || "Er is geen videokaart met DirectX 12-ondersteuning gevonden.".to_string();
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|error| format!("{} ({error})", no_gpu()))?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference,
+            force_fallback_adapter: false,
+            compatible_surface: Some(&surface),
+            apply_limit_buckets: false,
+        }))
+        .map_err(|_| no_gpu())?;
+        log::info!("Adapter ({power_preference:?}): {:?}", adapter.get_info());
 
         let caps = flux::BackendCaps {
             float32_filterable: adapter
@@ -600,11 +560,7 @@ impl FluxApp {
             }
         };
 
-        let (tx, rx) = mpsc::channel();
-
         self.app = Some(App {
-            tx,
-            rx,
             flux,
             _settings: settings,
         });
@@ -677,7 +633,6 @@ impl FluxApp {
                 return;
             }
         }
-        app.handle_pending_messages(&gpu.device, &gpu.command_queue);
 
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => event_loop.exit(),
@@ -690,7 +645,6 @@ impl FluxApp {
                     },
                 ..
             } if self.mode == Mode::Desktop => event_loop.exit(),
-            WindowEvent::DroppedFile(path) => app.decode_image(path),
             WindowEvent::Resized(_) => {
                 gpu.resize_pending = true;
                 gpu.scale_factor = render_scale(self.mode, window, window.scale_factor());
