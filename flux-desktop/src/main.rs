@@ -2,8 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod preferences;
-mod settings_window;
 mod screensaver;
+mod settings_window;
 use image::RgbaImage;
 use screensaver::{Mode, MouseExit};
 use std::sync::{Arc, mpsc};
@@ -111,6 +111,94 @@ impl GpuState {
     }
 }
 
+/// GPU objects shared by every display: one instance, adapter, device and
+/// queue. Each display only adds its own surface and simulation.
+#[derive(Clone)]
+struct SharedGpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    caps: flux::BackendCaps,
+}
+
+impl SharedGpu {
+    /// Create the shared GPU for the first window, plus that window's surface.
+    fn new(
+        window: &Arc<Window>,
+        power_preference: wgpu::PowerPreference,
+    ) -> Result<(Self, wgpu::Surface<'static>), String> {
+        // DX12/Vulkan/Metal first: skipping OpenGL probing speeds up startup.
+        // Fall back to every backend for systems without a modern driver.
+        let (instance, surface, adapter) = [wgpu::Backends::PRIMARY, wgpu::Backends::all()]
+            .into_iter()
+            .find_map(|backends| {
+                let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+                descriptor.backends = backends;
+                let instance = wgpu::Instance::new(descriptor.with_env());
+                let surface = instance.create_surface(window.clone()).ok()?;
+                let adapter =
+                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference,
+                        force_fallback_adapter: false,
+                        compatible_surface: Some(&surface),
+                        apply_limit_buckets: false,
+                    }))
+                    .ok()?;
+                log::info!(
+                    "Adapter ({backends:?}, {power_preference:?}): {:?}",
+                    adapter.get_info()
+                );
+                Some((instance, surface, adapter))
+            })
+            .ok_or("Er is geen geschikte videokaart gevonden (DirectX 12, Vulkan of OpenGL).")?;
+
+        let caps = flux::BackendCaps {
+            float32_filterable: adapter
+                .features()
+                .contains(wgpu::Features::FLOAT32_FILTERABLE),
+        };
+        log::info!("Backend caps: {:?}", caps);
+
+        let mut features = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+        if caps.float32_filterable {
+            features |= wgpu::Features::FLOAT32_FILTERABLE;
+        }
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: None,
+            required_features: features,
+            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .map_err(|error| format!("De videokaart kon niet worden gestart: {error}"))?;
+
+        let gpu = Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            caps,
+        };
+        Ok((gpu, surface))
+    }
+
+    /// A surface for another display on the already chosen adapter.
+    fn surface_for(&self, window: &Arc<Window>) -> Result<wgpu::Surface<'static>, String> {
+        let surface = self
+            .instance
+            .create_surface(window.clone())
+            .map_err(|error| format!("Dit beeldscherm kan niet worden gebruikt: {error}"))?;
+        if !self.adapter.is_surface_supported(&surface) {
+            return Err(
+                "Dit beeldscherm wordt niet ondersteund door de gekozen videokaart.".into(),
+            );
+        }
+        Ok(surface)
+    }
+}
+
 struct FluxApp {
     mode: Mode,
     monitor: Option<MonitorHandle>,
@@ -173,6 +261,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut flux_app = MultiMonitorApp {
         mode,
         displays: Vec::new(),
+        gpu: None,
     };
     event_loop.run_app(&mut flux_app)?;
     Ok(())
@@ -182,6 +271,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 struct MultiMonitorApp {
     mode: Mode,
     displays: Vec<FluxApp>,
+    gpu: Option<SharedGpu>,
 }
 
 impl ApplicationHandler for MultiMonitorApp {
@@ -225,7 +315,7 @@ impl ApplicationHandler for MultiMonitorApp {
                 next_frame: Instant::now(),
                 frame_interval: None,
             };
-            display.resumed(event_loop);
+            display.start(event_loop, &mut self.gpu);
             self.displays.push(display);
             if event_loop.exiting() {
                 // A display failed to start; hide the ones already shown.
@@ -324,10 +414,10 @@ impl FluxApp {
         }
         event_loop.exit();
     }
-}
 
-impl ApplicationHandler for FluxApp {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+    /// Create this display's window and renderer on the shared GPU, creating
+    /// that GPU first if this is the first display.
+    fn start(&mut self, event_loop: &ActiveEventLoop, shared: &mut Option<SharedGpu>) {
         if self.window.is_some() {
             return;
         }
@@ -401,70 +491,26 @@ impl ApplicationHandler for FluxApp {
         );
         log::info!("Frame interval: {:?}", self.frame_interval);
 
-        // DX12/Vulkan/Metal first: skipping OpenGL probing speeds up startup.
-        // Fall back to every backend for systems without a modern driver.
-        let power_preference = self.preferences.power_preference();
-        let Some((window_surface, adapter)) = [wgpu::Backends::PRIMARY, wgpu::Backends::all()]
-            .into_iter()
-            .find_map(|backends| {
-                let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-                descriptor.backends = backends;
-                let instance = wgpu::Instance::new(descriptor.with_env());
-                let surface = instance.create_surface(window.clone()).ok()?;
-                let adapter =
-                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                        power_preference,
-                        force_fallback_adapter: false,
-                        compatible_surface: Some(&surface),
-                        apply_limit_buckets: false,
-                    }))
-                    .ok()?;
-                log::info!(
-                    "Adapter ({backends:?}, {power_preference:?}): {:?}",
-                    adapter.get_info()
-                );
-                Some((surface, adapter))
-            })
-        else {
-            return self.gpu_failed(
-                event_loop,
-                &window,
-                "Er is geen geschikte videokaart gevonden (DirectX 12, Vulkan of OpenGL).",
-            );
+        let (window_surface, gpu) = match shared {
+            Some(gpu) => match gpu.surface_for(&window) {
+                Ok(surface) => (surface, gpu.clone()),
+                Err(message) => return self.gpu_failed(event_loop, &window, &message),
+            },
+            None => match SharedGpu::new(&window, self.preferences.power_preference()) {
+                Ok((gpu, surface)) => {
+                    *shared = Some(gpu.clone());
+                    (surface, gpu)
+                }
+                Err(message) => return self.gpu_failed(event_loop, &window, &message),
+            },
         };
-
-        let limits = wgpu::Limits::default().using_resolution(adapter.limits());
-
-        let caps = flux::BackendCaps {
-            float32_filterable: adapter
-                .features()
-                .contains(wgpu::Features::FLOAT32_FILTERABLE),
-        };
-        log::info!("Backend caps: {:?}", caps);
-
-        let mut features = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
-        if caps.float32_filterable {
-            features |= wgpu::Features::FLOAT32_FILTERABLE;
-        }
-
-        let device = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: None,
-            required_features: features,
-            required_limits: limits,
-            memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        }));
-        let (device, command_queue) = match device {
-            Ok(device) => device,
-            Err(error) => {
-                return self.gpu_failed(
-                    event_loop,
-                    &window,
-                    &format!("De videokaart kon niet worden gestart: {error}"),
-                );
-            }
-        };
+        let SharedGpu {
+            adapter,
+            device,
+            queue: command_queue,
+            caps,
+            ..
+        } = gpu;
 
         let swapchain_capabilities = window_surface.get_capabilities(&adapter);
         let Some(surface_output) = get_preferred_surface_output(&swapchain_capabilities) else {

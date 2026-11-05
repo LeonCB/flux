@@ -79,7 +79,7 @@ The settings window is in Dutch. **Opslaan** (Save) writes preferences to `%LOCA
 
 Preferences apply when a new desktop, screensaver, or preview instance starts. A running animation is not updated live. Missing settings use defaults; unreadable or invalid files produce a log warning and safe defaults. Saving from the settings window replaces invalid files.
 
-The Windows Forms settings panel is embedded in the executable and uses the Windows PowerShell included with Windows. No companion script needs to be installed. A system policy that blocks PowerShell can prevent the settings window from opening.
+The settings window is a native Windows dialog built into `Flux.exe`; it needs no PowerShell or other components. Tab moves between fields, Enter saves and Esc cancels.
 
 ## Tests
 
@@ -87,7 +87,7 @@ The Windows Forms settings panel is embedded in the executable and uses the Wind
 cargo test --locked --release -p flux -p flux-desktop
 ```
 
-GPU tests and the settings-window test are ignored by default. Run them on Windows with a supported GPU:
+GPU tests are ignored by default. Run them on a machine with a supported GPU (on Linux, Mesa's lavapipe software driver also works):
 
 ```powershell
 cargo test --locked --release -p flux -p flux-desktop -- --ignored --test-threads=1
@@ -102,14 +102,14 @@ Losing focus does not close the screensaver.
 ## Current limits
 
 - Display hot-plug: restart Flux after connecting or disconnecting a monitor.
-- Each display owns a separate simulation and GPU context; scenes do not span display boundaries.
+- All displays share one GPU device, but each runs its own simulation; scenes do not span display boundaries.
 
 ## Repository structure
 
 | Directory | Purpose |
 | --- | --- |
 | `flux/` | GPU renderer, shaders, and simulation tests |
-| `flux-desktop/` | `Flux.exe`: screensaver, settings window, icon, and desktop tests |
+| `flux-desktop/` | `Flux.exe`: screensaver, native settings window, icon, manifest, and desktop tests |
 | `docs/` | README banner |
 
 ## Credits and license
