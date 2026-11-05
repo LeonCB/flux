@@ -1,6 +1,6 @@
+use crate::BackendCaps;
 use crate::grid;
 use crate::settings::{self, Settings};
-use crate::BackendCaps;
 
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
@@ -1685,10 +1685,14 @@ mod tests {
                 }
                 amplitudes.push(numerator / denominator);
             }
-            eprintln!("fixed-world pressure, axis={axis}: reference/double domain amplitudes={amplitudes:?}");
+            eprintln!(
+                "fixed-world pressure, axis={axis}: reference/double domain amplitudes={amplitudes:?}"
+            );
             assert!(amplitudes.iter().all(|value| *value > 0.8 && *value < 0.85));
-            assert!((amplitudes[0] - amplitudes[1]).abs() < 0.01,
-                "a larger logical domain changed the pressure response of the same world wavelength");
+            assert!(
+                (amplitudes[0] - amplitudes[1]).abs() < 0.01,
+                "a larger logical domain changed the pressure response of the same world wavelength"
+            );
         }
     }
 
@@ -1740,7 +1744,9 @@ mod tests {
                         assert!(values.iter().flatten().all(|v| v.is_finite()));
                         amplitudes.push(mode_amplitude(&values, context.field.size, axis));
                     }
-                    eprintln!("domain={domain:?} axis={axis} pressure={pressure}: amplitude at64/128/256 = {amplitudes:?}");
+                    eprintln!(
+                        "domain={domain:?} axis={axis} pressure={pressure}: amplitude at64/128/256 = {amplitudes:?}"
+                    );
                     assert!(
                         amplitudes.iter().all(|a| *a > 0.3 && *a < 0.99),
                         "nontrivial positive solver response required: {amplitudes:?}"

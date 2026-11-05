@@ -235,9 +235,11 @@ mod tests {
                 .to_color_wheel()
                 .expect("palette must populate the GPU buffer");
             for rgba in colors.chunks_exact(4) {
-                assert!(rgba[..3]
-                    .iter()
-                    .all(|c| c.is_finite() && (0.0..=1.0).contains(c)));
+                assert!(
+                    rgba[..3]
+                        .iter()
+                        .all(|c| c.is_finite() && (0.0..=1.0).contains(c))
+                );
                 assert!(rgba[..3].iter().any(|c| *c > 0.0));
                 assert_eq!(rgba[3], 1.0);
             }

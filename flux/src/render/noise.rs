@@ -1,4 +1,4 @@
-use crate::{grid, rng, settings, BackendCaps};
+use crate::{BackendCaps, grid, rng, settings};
 
 use super::downgrade_float_storage;
 
@@ -593,7 +593,7 @@ impl NoisePhase {
 
     fn new() -> Self {
         Self {
-            offset_1: Self::BLEND_THRESHOLD * rng::gen::<f32>(),
+            offset_1: Self::BLEND_THRESHOLD * rng::random::<f32>(),
             offset_2: 0.0,
             blend_factor: 0.0,
         }

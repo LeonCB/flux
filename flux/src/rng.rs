@@ -30,7 +30,7 @@ pub fn init_from_seed(optional_seed: &Option<String>) {
     FLUX_RNG.with(|rng| rng.replace(Seeder::from(seed).into_rng()));
 }
 
-pub fn gen<T>() -> T
+pub fn random<T>() -> T
 where
     StandardUniform: Distribution<T>,
 {

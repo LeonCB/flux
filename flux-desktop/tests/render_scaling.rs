@@ -1,4 +1,4 @@
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 
 use flux::{BackendCaps, Flux, Settings};
 
@@ -37,10 +37,11 @@ fn scalar_debug_views_reveal_signed_changes() {
     for mode in [DebugPressure, DebugDivergence] {
         Arc::make_mut(&mut settings).mode = mode;
         flux.update(&renderer.device, &renderer.queue, &settings);
-        assert!(renderer
-            .snapshot(&flux, 640, 400)
-            .chunks_exact(4)
-            .all(|p| { p[0].abs_diff(128) <= 1 && p[0] == p[1] && p[1] == p[2] && p[3] == 255 }));
+        assert!(
+            renderer.snapshot(&flux, 640, 400).chunks_exact(4).all(|p| {
+                p[0].abs_diff(128) <= 1 && p[0] == p[1] && p[1] == p[2] && p[3] == 255
+            })
+        );
     }
     let mut timestamp = 0.0;
     renderer.advance(&mut flux, &mut timestamp, 30);
@@ -48,12 +49,16 @@ fn scalar_debug_views_reveal_signed_changes() {
         Arc::make_mut(&mut settings).mode = mode;
         flux.update(&renderer.device, &renderer.queue, &settings);
         let before = renderer.snapshot(&flux, 640, 400);
-        assert!(before
-            .chunks_exact(4)
-            .any(|p| i16::from(p[0]) - i16::from(p[2]) > 30));
-        assert!(before
-            .chunks_exact(4)
-            .any(|p| i16::from(p[2]) - i16::from(p[0]) > 30));
+        assert!(
+            before
+                .chunks_exact(4)
+                .any(|p| i16::from(p[0]) - i16::from(p[2]) > 30)
+        );
+        assert!(
+            before
+                .chunks_exact(4)
+                .any(|p| i16::from(p[2]) - i16::from(p[0]) > 30)
+        );
         renderer.advance(&mut flux, &mut timestamp, 10);
         assert_ne!(before, renderer.snapshot(&flux, 640, 400));
     }
@@ -374,9 +379,11 @@ fn batched_fluid_ticks_match_separately_submitted_ticks() {
         };
         let separate = simulate(false);
         let batched = simulate(true);
-        assert!(separate
-            .chunks_exact(4)
-            .any(|pixel| pixel[0] > 10 || pixel[1] > 10));
+        assert!(
+            separate
+                .chunks_exact(4)
+                .any(|pixel| pixel[0] > 10 || pixel[1] > 10)
+        );
         let differing_bytes = batched
             .iter()
             .zip(&separate)

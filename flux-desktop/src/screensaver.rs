@@ -28,8 +28,12 @@ impl Mode {
             "/c" | "-c" => Ok(Self::Configure),
             "/p" | "-p" if args.len() == 2 => parse_preview_handle(&args[1]),
             _ if flag.starts_with("/c:") || flag.starts_with("-c:") => Ok(Self::Configure),
-            _ if (flag.starts_with("/p:") || flag.starts_with("-p:")) && args.len() == 1 => parse_preview_handle(&flag[3..]),
-            _ => Err("Unknown argument. Use /s for the screensaver or --windowed for the desktop prototype."),
+            _ if (flag.starts_with("/p:") || flag.starts_with("-p:")) && args.len() == 1 => {
+                parse_preview_handle(&flag[3..])
+            }
+            _ => Err(
+                "Unknown argument. Use /s for the screensaver or --windowed for the desktop prototype.",
+            ),
         }
     }
 }

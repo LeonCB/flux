@@ -5,7 +5,7 @@ mod preferences;
 mod screensaver;
 use image::RgbaImage;
 use screensaver::{Mode, MouseExit};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long to pause a display that is hidden, minimized or has no size.
@@ -23,7 +23,7 @@ use winit::{
 #[cfg(target_os = "macos")]
 use winit::platform::macos::WindowAttributesExtMacOS;
 
-use flux::{display_size::DisplaySize, Flux, Settings};
+use flux::{Flux, Settings, display_size::DisplaySize};
 
 struct App {
     tx: mpsc::Sender<RgbaImage>,
@@ -129,8 +129,13 @@ struct FluxApp {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut logger =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
-    if let Ok(path) = std::env::current_exe() {
-        if let Ok(file) = std::fs::File::create(path.with_file_name("Flux.log")) {
+    // Next to settings.json: always writable, unlike System32 or Program Files.
+    if let Ok(path) = preferences::path().map(|path| path.with_file_name("Flux.log")) {
+        let file = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::File::create(&path));
+        if let Ok(file) = file {
             logger.target(env_logger::Target::Pipe(Box::new(file)));
         }
     }
@@ -221,6 +226,17 @@ impl ApplicationHandler for MultiMonitorApp {
             };
             display.resumed(event_loop);
             self.displays.push(display);
+            if event_loop.exiting() {
+                // A display failed to start; hide the ones already shown.
+                for window in self
+                    .displays
+                    .iter()
+                    .filter_map(|display| display.window.as_ref())
+                {
+                    window.set_visible(false);
+                }
+                return;
+            }
         }
     }
 
@@ -295,6 +311,20 @@ impl ApplicationHandler for MultiMonitorApp {
         });
     }
 }
+impl FluxApp {
+    /// Stop cleanly when the GPU cannot be used instead of aborting.
+    /// Only the windowed app shows a dialog: an unattended screensaver or a
+    /// preview pane should not leave message boxes behind.
+    fn gpu_failed(&self, event_loop: &ActiveEventLoop, window: &Window, message: &str) {
+        log::error!("{message}");
+        window.set_visible(false);
+        if self.mode == Mode::Desktop {
+            screensaver::show_message(message);
+        }
+        event_loop.exit();
+    }
+}
+
 impl ApplicationHandler for FluxApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -373,7 +403,7 @@ impl ApplicationHandler for FluxApp {
         // DX12/Vulkan/Metal first: skipping OpenGL probing speeds up startup.
         // Fall back to every backend for systems without a modern driver.
         let power_preference = self.preferences.power_preference();
-        let (window_surface, adapter) = [wgpu::Backends::PRIMARY, wgpu::Backends::all()]
+        let Some((window_surface, adapter)) = [wgpu::Backends::PRIMARY, wgpu::Backends::all()]
             .into_iter()
             .find_map(|backends| {
                 let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -394,7 +424,13 @@ impl ApplicationHandler for FluxApp {
                 );
                 Some((surface, adapter))
             })
-            .expect("Failed to find an appropriate adapter");
+        else {
+            return self.gpu_failed(
+                event_loop,
+                &window,
+                "Er is geen geschikte videokaart gevonden (DirectX 12, Vulkan of OpenGL).",
+            );
+        };
 
         let limits = wgpu::Limits::default().using_resolution(adapter.limits());
 
@@ -410,20 +446,33 @@ impl ApplicationHandler for FluxApp {
             features |= wgpu::Features::FLOAT32_FILTERABLE;
         }
 
-        let (device, command_queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: None,
-                required_features: features,
-                required_limits: limits,
-                memory_hints: wgpu::MemoryHints::Performance,
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            }))
-            .expect("Failed to create device");
+        let device = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: None,
+            required_features: features,
+            required_limits: limits,
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }));
+        let (device, command_queue) = match device {
+            Ok(device) => device,
+            Err(error) => {
+                return self.gpu_failed(
+                    event_loop,
+                    &window,
+                    &format!("De videokaart kon niet worden gestart: {error}"),
+                );
+            }
+        };
 
         let swapchain_capabilities = window_surface.get_capabilities(&adapter);
-        let surface_output = get_preferred_surface_output(&swapchain_capabilities)
-            .expect("Surface does not support a renderer-compatible color space");
+        let Some(surface_output) = get_preferred_surface_output(&swapchain_capabilities) else {
+            return self.gpu_failed(
+                event_loop,
+                &window,
+                "Het beeldscherm ondersteunt geen geschikt kleurformaat voor Flux.",
+            );
+        };
         let display_hdr_info = window_surface.display_hdr_info(&adapter);
         log::info!(
             "Surface output: format={:?}, color_space={:?}, hdr={}, headroom={:?}",
@@ -473,8 +522,17 @@ impl ApplicationHandler for FluxApp {
             initial_size.physical_height,
             caps,
             &Arc::clone(&settings),
-        )
-        .unwrap();
+        );
+        let flux = match flux {
+            Ok(flux) => flux,
+            Err(error) => {
+                return self.gpu_failed(
+                    event_loop,
+                    &window,
+                    &format!("De animatie kon niet worden gestart: {error}"),
+                );
+            }
+        };
 
         let (tx, rx) = mpsc::channel();
 

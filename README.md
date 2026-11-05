@@ -95,7 +95,7 @@ cargo test --locked --release -p flux -p flux-desktop -- --ignored --test-thread
 
 ## Diagnostics
 
-Flux writes `Flux.log` next to its executable, including the selected GPU, frame interval, detected displays, the first rendered frame on each display, and input-triggered exits. The file is overwritten on each launch.
+Flux writes `%LOCALAPPDATA%\Flux\Flux.log` (next to `settings.json`), including the selected GPU, frame interval, detected displays, the first rendered frame on each display, and input-triggered exits. The file is overwritten on each launch. If the GPU cannot be started, Flux closes cleanly and logs the reason; the windowed app also shows it in a dialog.
 
 Losing focus does not close the screensaver.
 

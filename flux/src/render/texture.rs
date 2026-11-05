@@ -231,7 +231,7 @@ impl Context {
         let some_texture_bind_group = self
             .texture_bind_groups
             .iter()
-            .find(|(ref n, _)| n == name)
+            .find(|(n, _)| n == name)
             .map(|(_, bg)| bg);
 
         if let Some(texture_bind_group) = some_texture_bind_group {

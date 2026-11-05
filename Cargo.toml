@@ -3,14 +3,14 @@ resolver = "2"
 members = ["flux", "flux-desktop"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.0"
 description = "Flux Windows screensaver, based on Luma and the original Flux by Sander Melnikov"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 license-file = "LICENSE"
 homepage = "https://github.com/LeonCB/flux"
 repository = "https://github.com/LeonCB/flux"
-authors = ["Kenan Kasumović", "Sander Melnikov <hey@sandydoo.me>"]
+authors = ["Leon Buitendam", "Kenan Kasumović", "Sander Melnikov <hey@sandydoo.me>"]
 
 [workspace.dependencies.wgpu]
 version = "30.0"
@@ -24,7 +24,6 @@ approx = "0.5.1"
 env_logger = "0.11"
 bytemuck = { version = "1.4", features = ["derive"] }
 flux = { path = "./flux" }
-futures = "0.3"
 getrandom = "0.4"
 glam = "0.32"
 half = { version = "2", features = ["bytemuck"] }

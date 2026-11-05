@@ -15,9 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 env_logger.workspace = true
-bytemuck.workspace = true
 flux.workspace = true
-futures.workspace = true
 image.workspace = true
 log.workspace = true
 pollster.workspace = true
