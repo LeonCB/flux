@@ -291,9 +291,14 @@ impl Flux {
         }
 
         let fluid_update_interval = 1.0 / self.settings.fluid_frame_rate;
+        self.noise_generator.begin_frame();
         while self.fluid_frame_time >= fluid_update_interval {
-            self.noise_generator
-                .update_buffers(device, encoder, self.settings.fluid_timestep);
+            self.noise_generator.update_buffers(
+                device,
+                queue,
+                encoder,
+                self.settings.fluid_timestep,
+            );
 
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("flux::compute"),

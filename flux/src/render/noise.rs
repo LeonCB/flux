@@ -6,8 +6,17 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
+/// Upload slots per frame; enough for the catch-up ticks of a slow frame
+/// (MAX_FRAME_TIME at the fluid frame rate). Extra ticks use a temporary buffer.
+const UPLOAD_SLOTS: u64 = 16;
+
 pub struct NoiseGenerator {
     elapsed_time: f32, // TODO: reset
+
+    /// Persistent upload buffer with one snapshot slot per tick in a frame.
+    upload_ring: wgpu::Buffer,
+    upload_slot_size: u64,
+    upload_slot: u64,
 
     texture: wgpu::Texture,
     texture_view: wgpu::TextureView,
@@ -72,9 +81,16 @@ impl NoiseGenerator {
         self.channel_settings = new_settings.noise_channels.to_vec();
     }
 
+    /// Start a new frame: upload slots may be reused, because queue writes
+    /// for this frame run only after the previous frame's copies.
+    pub fn begin_frame(&mut self) {
+        self.upload_slot = 0;
+    }
+
     pub fn update_buffers(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         timestep: f32,
     ) {
@@ -107,16 +123,34 @@ impl NoiseGenerator {
         snapshot.extend_from_slice(bytemuck::cast_slice(&[0.0, 0.0, 0.0, timestep]));
         snapshot.extend_from_slice(bytemuck::bytes_of(&self.uniforms));
         snapshot.extend_from_slice(bytemuck::cast_slice(&self.channels));
-        let upload = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("upload:noise_tick"),
-            contents: &snapshot,
-            usage: wgpu::BufferUsages::COPY_SRC,
-        });
-        encoder.copy_buffer_to_buffer(&upload, 0, &self.push_constants_buffer, 0, 16);
-        encoder.copy_buffer_to_buffer(&upload, 16, &self.uniform_buffer, 0, 16);
+        // Each tick in a frame gets its own slot, so several ticks in one
+        // submission still read their own snapshot.
+        let fits = snapshot.len() as u64 <= self.upload_slot_size;
+        let temporary;
+        let (upload, base) = if fits && self.upload_slot < UPLOAD_SLOTS {
+            let base = self.upload_slot * self.upload_slot_size;
+            self.upload_slot += 1;
+            queue.write_buffer(&self.upload_ring, base, &snapshot);
+            (&self.upload_ring, base)
+        } else {
+            temporary = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("upload:noise_tick"),
+                contents: &snapshot,
+                usage: wgpu::BufferUsages::COPY_SRC,
+            });
+            (&temporary, 0)
+        };
+        encoder.copy_buffer_to_buffer(upload, base, &self.push_constants_buffer, 0, 16);
+        encoder.copy_buffer_to_buffer(upload, base + 16, &self.uniform_buffer, 0, 16);
         let channel_bytes = snapshot.len() as u64 - 32;
         if channel_bytes > 0 {
-            encoder.copy_buffer_to_buffer(&upload, 32, &self.channel_buffer, 0, channel_bytes);
+            encoder.copy_buffer_to_buffer(
+                upload,
+                base + 32,
+                &self.channel_buffer,
+                0,
+                channel_bytes,
+            );
         }
     }
 
@@ -235,6 +269,16 @@ impl NoiseGeneratorBuilder {
             label: Some("storage:noise_channels"),
             contents: bytemuck::cast_slice(&channels),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        // Snapshot: 16 bytes of push constants, 16 bytes of uniforms, channels.
+        let upload_slot_size = (32 + std::mem::size_of_val(channels.as_slice()) as u64)
+            .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT.max(256));
+        let upload_ring = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("upload:noise_ticks"),
+            size: upload_slot_size * UPLOAD_SLOTS,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -445,6 +489,9 @@ impl NoiseGeneratorBuilder {
         NoiseGenerator {
             phase,
             elapsed_time: 0.0,
+            upload_ring,
+            upload_slot_size,
+            upload_slot: 0,
 
             uniforms,
             channel_settings: self.channels,
@@ -760,7 +807,7 @@ mod tests {
             for tick in 0..6 {
                 // Exercise both the channel state and the uniform snapshot.
                 noise.uniforms.multiplier = 1.0 + tick as f32 * 0.1;
-                noise.update_buffers(&device, &mut encoder, 1.0 / 60.0);
+                noise.update_buffers(&device, &queue, &mut encoder, 1.0 / 60.0);
                 {
                     let mut pass = encoder.begin_compute_pass(&Default::default());
                     noise.generate(&mut pass);
