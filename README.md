@@ -16,7 +16,7 @@ Flux is an independent MIT-licensed fork, currently under development.
 - A two-second input grace period after each window's first frame prevents accidental startup exits. Keyboard auto-repeat is ignored; mouse movement uses an 8-logical-pixel threshold.
 - A windowed desktop mode for development and testing.
 - Stops drawing while Windows has turned the display off, and resumes when it comes back on.
-- The small preview in Windows Screen Saver Settings runs at low quality and 30 fps.
+- The small preview in Windows Screen Saver Settings shows a scaled-down full scene with thicker lines, at low quality and 30 fps.
 
 ## Build
 

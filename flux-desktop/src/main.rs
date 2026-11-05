@@ -548,7 +548,7 @@ impl FluxApp {
         );
 
         let physical_size = window.inner_size();
-        let scale_factor = window.scale_factor();
+        let scale_factor = render_scale(self.mode, &window, window.scale_factor());
         let size = DisplaySize::from_physical(
             physical_size.width,
             physical_size.height,
@@ -572,7 +572,12 @@ impl FluxApp {
         if size.is_some() {
             window_surface.configure(&device, &config);
         }
-        let settings = Arc::new(self.preferences.renderer_settings());
+        let mut renderer_settings = self.preferences.renderer_settings();
+        if matches!(self.mode, Mode::Preview(_)) {
+            // Scaled down, normal lines would be under a pixel wide and faint.
+            renderer_settings.line_width *= PREVIEW_LINE_WIDTH_BOOST;
+        }
+        let settings = Arc::new(renderer_settings);
         let flux = Flux::new(
             &device,
             &command_queue,
@@ -688,12 +693,12 @@ impl FluxApp {
             WindowEvent::DroppedFile(path) => app.decode_image(path),
             WindowEvent::Resized(_) => {
                 gpu.resize_pending = true;
-                gpu.scale_factor = window.scale_factor();
+                gpu.scale_factor = render_scale(self.mode, window, window.scale_factor());
                 self.next_frame = Instant::now();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 gpu.resize_pending = true;
-                gpu.scale_factor = scale_factor;
+                gpu.scale_factor = render_scale(self.mode, window, scale_factor);
                 self.next_frame = Instant::now();
             }
             WindowEvent::RedrawRequested => {
@@ -762,6 +767,28 @@ impl FluxApp {
             _ => (),
         }
     }
+}
+
+/// Logical height the preview pretends to have: the renderer's reference
+/// screen height, so the preview shows a whole scene instead of a 1:1 crop.
+const PREVIEW_LOGICAL_HEIGHT: f64 = 800.0;
+/// Thicker lines in the preview so they stay visible when scaled down.
+const PREVIEW_LINE_WIDTH_BOOST: f32 = 2.5;
+
+/// Scale between physical pixels and the renderer's logical pixels.
+///
+/// The renderer shows a fixed-size world at 1:1 logical pixels, so the tiny
+/// Windows preview pane (about 150×110) would only show a calm, nearly empty
+/// crop of the centre. The preview renders a full-size scene scaled down.
+fn render_scale(mode: Mode, window: &Window, os_scale: f64) -> f64 {
+    match mode {
+        Mode::Preview(_) => preview_scale(window.inner_size().height),
+        _ => os_scale,
+    }
+}
+
+fn preview_scale(physical_height: u32) -> f64 {
+    f64::from(physical_height.max(1)) / PREVIEW_LOGICAL_HEIGHT
 }
 
 /// Time between frames for a frame limit, or None when vsync alone suffices.
@@ -845,6 +872,14 @@ mod tests {
             alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
             usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
         }
+    }
+
+    #[test]
+    fn preview_renders_a_reference_height_scene() {
+        let size = DisplaySize::from_physical(152, 112, preview_scale(112), 8192).unwrap();
+        assert_eq!(size.logical_height, 800);
+        assert_eq!(size.logical_width, 1086);
+        assert_eq!((size.physical_width, size.physical_height), (152, 112));
     }
 
     #[test]
