@@ -12,8 +12,7 @@ homepage = "https://github.com/LeonCB/flux"
 repository = "https://github.com/LeonCB/flux"
 authors = ["Leon Buitendam", "Kenan Kasumović", "Sander Melnikov <hey@sandydoo.me>"]
 
-# Backends are chosen per platform in flux-desktop; the renderer itself
-# only needs WGSL support.
+# The renderer only needs WGSL; flux-desktop enables the Direct3D 12 backend.
 [workspace.dependencies.wgpu]
 version = "30.0"
 default-features = false

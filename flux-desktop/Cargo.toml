@@ -21,17 +21,11 @@ pollster.workspace = true
 raw-window-handle.workspace = true
 serde_json.workspace = true
 serde.workspace = true
-wgpu.workspace = true
-winit.workspace = true
-
-# Windows: Direct3D 12 only (with Microsoft's WARP software renderer as
-# fallback). Elsewhere Vulkan/Metal, used for development and GPU tests.
-[target.'cfg(windows)'.dependencies]
+# Direct3D 12 only; Microsoft's WARP software renderer covers systems
+# without a DirectX 12 GPU.
 wgpu = { workspace = true, features = ["dx12"] }
+winit.workspace = true
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
-
-[target.'cfg(not(windows))'.dependencies]
-wgpu = { workspace = true, features = ["vulkan", "metal"] }
 
 [build-dependencies]
 embed-resource = "3"

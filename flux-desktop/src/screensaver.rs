@@ -56,22 +56,17 @@ impl MouseExit {
 }
 
 pub fn show_message(message: &str) {
-    #[cfg(target_os = "windows")]
-    {
-        let title: Vec<u16> = "Flux\0".encode_utf16().collect();
-        let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
-        // Both strings are null-terminated and live until MessageBoxW returns.
-        unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
-                std::ptr::null_mut(),
-                text.as_ptr(),
-                title.as_ptr(),
-                windows_sys::Win32::UI::WindowsAndMessaging::MB_OK,
-            );
-        }
+    let title: Vec<u16> = "Flux\0".encode_utf16().collect();
+    let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    // Both strings are null-terminated and live until MessageBoxW returns.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            windows_sys::Win32::UI::WindowsAndMessaging::MB_OK,
+        );
     }
-    #[cfg(not(target_os = "windows"))]
-    eprintln!("Flux: {message}");
 }
 
 #[cfg(test)]
@@ -142,7 +137,6 @@ fn parse_preview_handle(value: &str) -> Result<Mode, &'static str> {
 }
 
 /// Read the host's current client area; a missing host ends the preview.
-#[cfg(target_os = "windows")]
 pub fn preview_size(handle: usize) -> Option<winit::dpi::PhysicalSize<u32>> {
     use windows_sys::Win32::{
         Foundation::RECT,
@@ -162,10 +156,6 @@ pub fn preview_size(handle: usize) -> Option<winit::dpi::PhysicalSize<u32>> {
     ))
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn preview_size(_handle: usize) -> Option<winit::dpi::PhysicalSize<u32>> {
-    None
-}
 
 /// Whether Windows reports the console display as off. Updated by
 /// [`DisplayPowerWatch`]; while it is off there is nothing to draw for.
@@ -176,14 +166,12 @@ pub fn display_off() -> bool {
 }
 
 /// Subscription to display on/off notifications; unsubscribes when dropped.
-#[cfg(target_os = "windows")]
 pub struct DisplayPowerWatch {
     handle: windows_sys::Win32::System::Power::HPOWERNOTIFY,
     // Windows keeps a pointer to these parameters while subscribed.
     _parameters: Box<windows_sys::Win32::System::Power::DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS>,
 }
 
-#[cfg(target_os = "windows")]
 impl DisplayPowerWatch {
     pub fn start() -> Option<Self> {
         use windows_sys::Win32::System::Power::{
@@ -213,7 +201,6 @@ impl DisplayPowerWatch {
     }
 }
 
-#[cfg(target_os = "windows")]
 impl Drop for DisplayPowerWatch {
     fn drop(&mut self) {
         unsafe {
@@ -223,11 +210,9 @@ impl Drop for DisplayPowerWatch {
 }
 
 /// GUID_CONSOLE_DISPLAY_STATE: data is 0 (off), 1 (on) or 2 (dimmed).
-#[cfg(target_os = "windows")]
 const GUID_CONSOLE_DISPLAY_STATE: windows_sys::core::GUID =
     windows_sys::core::GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn display_state_changed(
     _context: *const std::ffi::c_void,
     kind: u32,
@@ -261,17 +246,8 @@ unsafe extern "system" fn display_state_changed(
     0
 }
 
-#[cfg(not(target_os = "windows"))]
-pub struct DisplayPowerWatch;
 
-#[cfg(not(target_os = "windows"))]
-impl DisplayPowerWatch {
-    pub fn start() -> Option<Self> {
-        None
-    }
-}
-
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 mod display_power_tests {
     use super::*;
     use windows_sys::Win32::System::Power::POWERBROADCAST_SETTING;

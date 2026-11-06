@@ -20,7 +20,7 @@ Flux is an independent MIT-licensed fork, currently under development.
 
 ## Build
 
-The only build output you need is `Flux.exe`. There are no prebuilt downloads or installers.
+The only build output you need is `Flux.exe`. There are no prebuilt downloads or installers. Flux is Windows-only: building for another target stops with a compile error.
 
 `Flux.exe` renders with Direct3D 12 only, which keeps it small (about 5 MB). It needs Windows 10 or 11; without a DirectX 12 GPU, Windows' built-in WARP software renderer is used.
 
@@ -87,11 +87,13 @@ The settings window is a native Windows dialog built into `Flux.exe`; it needs n
 
 ## Tests
 
+Run the tests on Windows:
+
 ```powershell
 cargo test --locked --release -p flux -p flux-desktop
 ```
 
-GPU tests are ignored by default. Run them on a machine with a supported GPU (on Linux, Mesa's lavapipe software driver also works):
+GPU tests are ignored by default. Run them separately:
 
 ```powershell
 cargo test --locked --release -p flux -p flux-desktop -- --ignored --test-threads=1

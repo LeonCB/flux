@@ -3,8 +3,6 @@
 //! The choices and their mapping to [`Preferences`] are platform independent
 //! so they can be unit tested; only the window itself is Windows specific.
 
-#![cfg_attr(not(target_os = "windows"), allow(dead_code))]
-
 use crate::preferences::{self, Preferences};
 use flux::settings::ColorPreset;
 
@@ -99,15 +97,8 @@ Een hogere kwaliteit of meer beelden per seconde vraagt meer van de videokaart."
 pub const INVALID_FILE: &str = "De opgeslagen instellingen konden niet worden gelezen. \
 De standaardwaarden worden getoond; Opslaan vervangt het bestand.";
 
-#[cfg(target_os = "windows")]
 pub use win32::run;
 
-#[cfg(not(target_os = "windows"))]
-pub fn run() -> Result<(), String> {
-    Err("Instellingen zijn alleen beschikbaar op Windows.".into())
-}
-
-#[cfg(target_os = "windows")]
 mod win32 {
     use super::*;
     use std::cell::Cell;

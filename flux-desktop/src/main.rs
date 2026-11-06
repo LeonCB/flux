@@ -1,9 +1,13 @@
 // Disable the console window that pops up when you launch the .exe
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(not(windows))]
+compile_error!("Flux is a Windows screensaver: build it for a Windows target (see README).");
+
 mod preferences;
 mod screensaver;
 mod settings_window;
+
 use screensaver::{Mode, MouseExit};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,9 +25,6 @@ use winit::{
     monitor::MonitorHandle,
     window::{Window, WindowId, WindowLevel},
 };
-
-#[cfg(target_os = "macos")]
-use winit::platform::macos::WindowAttributesExtMacOS;
 
 use flux::{Flux, Settings, display_size::DisplaySize};
 
@@ -398,18 +399,6 @@ impl FluxApp {
 
         let logical_size = winit::dpi::LogicalSize::new(1280, 800);
 
-        #[cfg(target_os = "macos")]
-        let window_attributes = Window::default_attributes()
-            .with_title("Flux")
-            .with_visible(false)
-            .with_decorations(true)
-            .with_resizable(true)
-            .with_inner_size(logical_size)
-            .with_title_hidden(true)
-            .with_titlebar_transparent(true)
-            .with_fullsize_content_view(true);
-
-        #[cfg(not(target_os = "macos"))]
         let window_attributes = Window::default_attributes()
             .with_title("Flux")
             .with_visible(false)
@@ -433,7 +422,6 @@ impl FluxApp {
         } else {
             window_attributes
         };
-        #[cfg(target_os = "windows")]
         let window_attributes = if let Mode::Preview(handle) = self.mode {
             let Some(size) = screensaver::preview_size(handle) else {
                 event_loop.exit();

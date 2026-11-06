@@ -25,10 +25,4 @@ wgpu.workspace = true
 
 [dev-dependencies]
 pollster.workspace = true
-
-# GPU tests need a backend; the library itself stays backend-neutral.
-[target.'cfg(windows)'.dev-dependencies]
-wgpu = { workspace = true, features = ["dx12"] }
-
-[target.'cfg(not(windows))'.dev-dependencies]
-wgpu = { workspace = true, features = ["vulkan", "metal"] }
+wgpu = { workspace = true, features = ["dx12"] } # backend for the GPU tests

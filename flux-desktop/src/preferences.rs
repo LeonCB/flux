@@ -90,7 +90,6 @@ pub fn load() -> Preferences {
     })
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 /// Preferences for the settings window, plus whether the file was unusable.
 pub fn load_for_editing() -> (Preferences, bool) {
     match read() {
@@ -102,7 +101,6 @@ pub fn load_for_editing() -> (Preferences, bool) {
     }
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 /// Write preferences via a temporary file, so a failed save never leaves a
 /// half-written settings.json behind.
 pub fn save(path: &std::path::Path, prefs: &Preferences) -> Result<(), String> {
