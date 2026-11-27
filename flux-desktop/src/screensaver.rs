@@ -156,7 +156,6 @@ pub fn preview_size(handle: usize) -> Option<winit::dpi::PhysicalSize<u32>> {
     ))
 }
 
-
 /// Whether Windows reports the console display as off. Updated by
 /// [`DisplayPowerWatch`]; while it is off there is nothing to draw for.
 static DISPLAY_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -245,7 +244,6 @@ unsafe extern "system" fn display_state_changed(
     }
     0
 }
-
 
 #[cfg(test)]
 mod display_power_tests {

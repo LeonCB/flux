@@ -231,6 +231,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Cover `monitor` exactly with the saver window.
+///
+/// On Windows winit sizes a new window while it is still on the primary display
+/// and only then moves it to the requested position. When the target display has
+/// a different DPI scale, the move triggers WM_DPICHANGED and winit rescales the
+/// window to keep its logical size: a 2560x1440 display at 100% next to a 150%
+/// primary ends up with a 1707x960 window in its top-left corner. Re-applying
+/// the bounds once the window lives on its own display undoes that.
+/// (Ported from Luma v0.1.3.)
+fn fit_to_monitor(window: &Window, monitor: &MonitorHandle) {
+    let position = monitor.position();
+    let size = monitor.size();
+    if window.outer_position().ok() != Some(position) {
+        window.set_outer_position(position);
+    }
+    if window.inner_size() != size {
+        log::info!(
+            "Refitting saver window from {:?} to monitor size {:?}",
+            window.inner_size(),
+            size
+        );
+        let _ = window.request_inner_size(size);
+    }
+}
+
 // One event loop owns every display, so any exit request closes the entire saver.
 struct MultiMonitorApp {
     mode: Mode,
@@ -346,10 +371,10 @@ impl ApplicationHandler for MultiMonitorApp {
                     event_loop.exit();
                     return;
                 };
-                if let Some(window) = &display.window {
-                    if window.inner_size() != size {
-                        let _ = window.request_inner_size(size);
-                    }
+                if let Some(window) = &display.window
+                    && window.inner_size() != size
+                {
+                    let _ = window.request_inner_size(size);
                 }
                 if size.width == 0 || size.height == 0 {
                     continue;
@@ -443,6 +468,9 @@ impl FluxApp {
         let window = Arc::new(event_loop.create_window(window_attributes).unwrap());
         if self.mode == Mode::Saver {
             window.set_cursor_visible(false);
+            if let Some(monitor) = &self.monitor {
+                fit_to_monitor(&window, monitor);
+            }
         }
 
         self.frame_interval = frame_interval(
@@ -638,7 +666,15 @@ impl FluxApp {
                 gpu.scale_factor = render_scale(self.mode, window, window.scale_factor());
                 self.next_frame = Instant::now();
             }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            WindowEvent::ScaleFactorChanged {
+                scale_factor,
+                mut inner_size_writer,
+            } => {
+                // winit preserves the logical size across DPI changes, which would
+                // shrink a saver window that moved to a lower-DPI display.
+                if let (Mode::Saver, Some(monitor)) = (self.mode, &self.monitor) {
+                    let _ = inner_size_writer.request_inner_size(monitor.size());
+                }
                 gpu.resize_pending = true;
                 gpu.scale_factor = render_scale(self.mode, window, scale_factor);
                 self.next_frame = Instant::now();
